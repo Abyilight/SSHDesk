@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using System.Windows;
+
+namespace SSHDesk
+{
+    internal sealed partial class Desk
+    {
+        private bool AllowDiscard() { return !dirty || Ask("Your edits have not been applied to this PC.","Discard changes?","Discard"); }
+
+        private void Help()
+        {
+            Prompt("Connect from another computer",
+                "1. Choose a reachable IP on this PC and click Copy.\n" +
+                "2. Paste the command into a terminal on the other computer. Verify the host key fingerprint the first time you connect.\n" +
+                "3. Type the Windows account password. The terminal will hide the characters.\n\n" +
+                "Windows accounts\nSSH Desk remembers the username for this PC only. A new account is a standard local Windows user. Changing its password affects Windows sign-in.\n\n" +
+                "Access\nThe single-account option restricts all SSH sign-ins, including key-based access. The private LAN rule only applies on private networks to this subnet. Other firewall rules remain in effect.\n\n" +
+                "Service and backups\nOpening SSH Desk starts sshd. Click Stop service to turn it off. When editing sshd_config, SSH Desk saves the original as a .bak file in %ProgramData%\\ssh.",
+                "Close",false,true).ShowDialog();
+        }
+
+        internal async Task Reload(bool onOpen)
+        {
+            SetBusy(true,"Checking SSH");
+            Exception failure=null;
+            try
+            {
+                var s=await Task.Run(()=>server.Inspect());
+                if (onOpen && s.Installed && !s.Disabled && !s.Running)
+                {
+                    current=s;
+                    SetBusy(true,"Starting SSH");
+                    await Task.Run(()=>server.Start(false,false));
+                    s=await Task.Run(()=>server.Inspect());
+                }
+                Populate(s);
+                if (onOpen && (!s.Installed || (s.Disabled && !s.Running))) await Power();
+            }
+            catch (Exception ex) { failure=ex; }
+            if (failure!=null) await Failed(failure,false);
+        }
+
+        private async Task Failed(Exception error, bool keepEdits)
+        {
+            string message=error.Message;
+            if (error.InnerException!=null && !message.Contains(error.InnerException.Message))
+                message += "\n" + error.InnerException.Message;
+            try
+            {
+                Status after = await Task.Run(()=>server.Inspect());
+                if (keepEdits && current!=null && current.Config.Text==after.Config.Text &&
+                    current.LanPort==after.LanPort && current.Running==after.Running &&
+                    current.LivePort==after.LivePort && current.Installed==after.Installed)
+                    SetBusy(false,"");
+                else Populate(after);
+            }
+            catch (Exception)
+            {
+                current=null;
+                dirty=false;
+                Show("Reset",false);
+                SetBusy(false,"");
+                Text("Footer").Text="Resolve the issue, then click Refresh.";
+            }
+            Announce(message,2);
+        }
+
+        internal async Task Power()
+        {
+            Status s=current;
+            if (s==null || busy) return;
+            string source=null;
+            if (!s.Installed)
+            {
+                if (!s.SupportsFeature)
+                {
+                    Announce("Automatic installation is available on Windows 10 version 1809 or later, Windows 11 and Windows Server 2019 or later.",0);
+                    return;
+                }
+                var setup=SetupPrompt();
+                if (confirmation!=null)
+                {
+                    if (!confirmation("Install OpenSSH Server?")) return;
+                }
+                else
+                {
+                    if (setup.ShowDialog()!=true) return;
+                    source=setup.Tag as string;
+                    if (Tools.FirewallStopped())
+                    {
+                        if (!Ask("Windows Defender Firewall is stopped. OpenSSH setup may fail or expose remote access without it. Start the firewall service and continue setup? This may affect network connections.",
+                            "Start Windows Firewall?", "Start firewall")) return;
+                        SetBusy(true,"Starting firewall");
+                        Exception issue=null;
+                        try { await Task.Run(()=>Tools.StartFirewall()); }
+                        catch (Exception e) { issue=e; }
+                        if (issue!=null)
+                        {
+                            await Failed(new InvalidOperationException("Windows Firewall could not start. Check the MpsSvc and Base Filtering Engine services.",issue),false);
+                            return;
+                        }
+                    }
+                }
+            }
+            if (!s.Running && s.Disabled && !Ask("Windows has disabled sshd. This changes its startup type to Manual and starts the service now.","Enable SSH?","Enable and start")) return;
+            if (s.Running && !Ask("Stopping SSH prevents new sign-ins and may interrupt active connections.","Stop SSH on this PC?","Stop service")) return;
+            ClearSecrets();
+            SetBusy(true,s.Running ? "Stopping SSH" : s.Installed ? "Starting SSH" : "Installing OpenSSH");
+            if (!s.Installed) Text("Command").Text="Windows is installing OpenSSH. This can take a few minutes.";
+            Exception failure=null;
+            try
+            {
+                if (s.Running) await Task.Run(()=>server.Stop());
+                else await Task.Run(()=>server.Start(!s.Installed,s.Disabled,source));
+                Populate(await Task.Run(()=>server.Inspect()));
+            }
+            catch (Exception ex) { failure=ex; }
+            if (failure!=null) await Failed(failure,false);
+        }
+
+        private string ConfirmText(Change c)
+        {
+            var lines=new List<string>();
+            var before=c.Before;
+            if (c.Create) lines.Add("Create a standard Windows account named "+c.User+" on this PC.");
+            if (c.ChangePassword) lines.Add("Change the Windows sign-in password for "+c.User+".");
+            if (before.Config.Port != c.Port) lines.Add("SSH will listen on TCP port "+c.Port+".");
+            if (c.SingleUser && before.Config.Only != c.User.ToLowerInvariant())
+                lines.Add("Only "+c.User+" will be allowed to sign in over SSH.");
+            if (!c.SingleUser && before.Config.Only != "") lines.Add("Remove the single-account restriction added by SSH Desk.");
+            if (before.RuleError=="" && c.LanPort!=before.LanPort)
+                lines.Add(c.Lan ? "Allow private subnet connections on TCP port "+c.Port+"." : "Remove the SSH Desk firewall rule.");
+            if (before.Running && (before.Config.Text!=c.Edited ||
+                (before.LivePort!=c.Port && before.Config.Locked=="")))
+                lines.Add("SSH will restart. Active connections may be interrupted.");
+            if (lines.Count==0) return "";
+            return string.Join("\n\n",lines);
+        }
+
+        internal async Task Apply()
+        {
+            if (busy || current==null) return;
+            using (var c=new Change())
+            {
+                try
+                {
+                    c.Before=current;
+                    c.User=user.Text.Trim();
+                    c.Port=Input.Port(port.Text);
+                    c.Create=create.IsChecked==true;
+                    c.ChangePassword=!c.Create && editingPassword;
+                    c.SingleUser=single.IsChecked==true;
+                    c.Lan=lan.IsChecked==true;
+                    c.Old=old.SecurePassword;
+                    c.Next=secret.SecurePassword;
+                    c.Confirmation=confirm.SecurePassword;
+                    c.Check();
+                }
+                catch (Exception ex) { Announce(ex.Message,2); return; }
+                string ask=ConfirmText(c);
+                if (ask!="" && !Ask(ask,"Apply these changes?","Apply and start")) return;
+                ClearSecrets();
+                SetBusy(true,"Applying changes");
+                string warning="";
+                Exception failure=null;
+                try { warning=await Task.Run(()=>server.Apply(c)); }
+                catch (Exception ex) { failure=ex; }
+                if (failure!=null) { await Failed(failure,true); return; }
+                try
+                {
+                    var updated=await Task.Run(()=>server.Inspect());
+                    Populate(updated);
+                    if (warning!="") Announce(warning,0);
+                    else if (updated.Problem=="" && updated.Running && !updated.Config.AccessRules && updated.Config.Locked==""
+                        && !updated.Config.PasswordRestricted && updated.RuleError=="")
+                        Announce(c.Create ? "Account created. Copy the command above to connect." :
+                            c.ChangePassword ? "Windows password updated. SSH is running." : "Settings applied. SSH is running.",1);
+                    else if (updated.Running)
+                        Text("NoticeText").Text="Changes applied. "+Text("NoticeText").Text;
+                }
+                catch (Exception ex)
+                {
+                    failure=new InvalidOperationException("Changes were applied, but the status could not be updated. Click Refresh.\n"+ex.Message);
+                }
+                if (failure!=null) await Failed(failure,false);
+            }
+        }
+    }
+}

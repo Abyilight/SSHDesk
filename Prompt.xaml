@@ -1,0 +1,44 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="SSH Desk"
+        WindowStartupLocation="CenterOwner" Width="530" SizeToContent="Height" FontSize="14"
+        Background="White" ShowInTaskbar="False" ResizeMode="NoResize" Foreground="#172843"
+        FontFamily="Segoe UI" Language="en-US" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <ScrollViewer Background="White" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="25,23,25,22">
+            <TextBlock x:Name="Host" FontSize="13" Foreground="#4064A5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="TitleText" FontWeight="SemiBold" FontSize="23" TextWrapping="Wrap" Margin="0,5,0,12"/>
+            <TextBlock x:Name="Body" TextWrapping="Wrap" LineHeight="21" Foreground="#324560"/>
+            <StackPanel x:Name="Setup" Visibility="Collapsed" Margin="0,18,0,0">
+                <TextBlock Text="Installation source" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                <Border Background="#F3F7FD" BorderBrush="#DCE4F0" CornerRadius="9" BorderThickness="1" Padding="14">
+                    <StackPanel>
+                        <RadioButton x:Name="Online" Content="Windows Update" GroupName="Sources" IsChecked="True" VerticalContentAlignment="Center"
+                                     FontWeight="SemiBold" Cursor="Hand" Foreground="#172843"/>
+                        <TextBlock Text="Use the update source configured on this PC." Margin="20,4,0,0" FontSize="13" Foreground="#536984" TextWrapping="Wrap"/>
+                        <Border Height="1" Margin="0,13" Background="#DCE4F0"/>
+                        <RadioButton x:Name="Bundled" Content="Bundled offline installer" GroupName="Sources"
+                                     VerticalContentAlignment="Center" FontWeight="SemiBold" Cursor="Hand" Foreground="#172843"/>
+                        <TextBlock Text="No download. Microsoft OpenSSH 10.4 Preview starts automatically at boot. For testing only. Update manually."
+                                   Margin="20,4,0,0" FontSize="13" Foreground="#536984" TextWrapping="Wrap"/>
+                        <Border Height="1" Margin="0,13" Background="#DCE4F0"/>
+                        <RadioButton x:Name="Offline" Content="Local folder or mounted drive" GroupName="Sources"
+                                     VerticalContentAlignment="Center" FontWeight="SemiBold" Cursor="Hand" Foreground="#172843"/>
+                        <TextBlock Text="Use Windows Features on Demand media for this Windows version and architecture. Setup skips Windows Update."
+                                   Margin="20,4,0,0" FontSize="13" Foreground="#536984" TextWrapping="Wrap"/>
+                        <DockPanel x:Name="PathArea" Margin="20,10,0,0" Visibility="Collapsed">
+                            <Button DockPanel.Dock="Right" x:Name="Browse" Content="Browse…" Margin="9,0,0,0" BorderBrush="#C9D4E4" Background="White" Padding="12,7"/>
+                            <TextBox x:Name="Source" FontSize="14" Height="36" AutomationProperties.Name="Local installation source"/>
+                        </DockPanel>
+                        <TextBlock x:Name="SourceIssue" Visibility="Collapsed" Foreground="#A12B38" Margin="20,7,0,0" FontSize="13" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="Setup checks for new default SSH rules and adds a private LAN rule for this subnet. Existing rules may allow wider access."
+                           FontSize="13" Foreground="#536984" TextWrapping="Wrap" Margin="0,15,0,0" LineHeight="19"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
+                <Button x:Name="Cancel" Content="Cancel" IsCancel="True" MinWidth="86" Padding="15,9" Margin="0,0,6,0"/>
+                <Button x:Name="Proceed" Background="#265FE3" Foreground="White" MinWidth="94" Padding="18,10"/>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>
