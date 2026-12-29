@@ -78,6 +78,20 @@ func runIsolated(token windows.Token) (uint32, error) {
 	if e != nil {
 		return 1, e
 	}
+	// Full administrator tokens can have a default ACL containing only SYSTEM
+	// and Administrators. The second SID is deny-only in our new token.
+	// Limit the worker's private objects to its actual user and SYSTEM.
+	acl, _, e := sd.DACL()
+	if e != nil {
+		return 1, e
+	}
+	if e = windows.SetTokenInformation(token, windows.TokenDefaultDacl, (*byte)(unsafe.Pointer(&acl)), uint32(unsafe.Sizeof(acl))); e != nil {
+		return 1, fmt.Errorf("set restricted default ACL: %w", e)
+	}
+	owner := u.User.Sid
+	if e = windows.SetTokenInformation(token, windows.TokenOwner, (*byte)(unsafe.Pointer(&owner)), uint32(unsafe.Sizeof(owner))); e != nil {
+		return 1, fmt.Errorf("set restricted object owner: %w", e)
+	}
 	attr := windows.SecurityAttributes{SecurityDescriptor: sd}
 	attr.Length = uint32(unsafe.Sizeof(attr))
 	ui := windows.NewLazySystemDLL("user32.dll")
@@ -121,7 +135,7 @@ func runIsolated(token windows.Token) (uint32, error) {
 		}
 	}
 	var proc windows.ProcessInformation
-	if e := windows.CreateProcessAsUser(token, app, args, nil, nil, true, windows.CREATE_NO_WINDOW, nil, nil, &si, &proc); e != nil {
+	if e := windows.CreateProcessAsUser(token, app, args, &attr, &attr, true, windows.CREATE_NO_WINDOW, nil, nil, &si, &proc); e != nil {
 		return 1, fmt.Errorf("start worker: %w", e)
 	}
 	windows.CloseHandle(proc.Thread)
