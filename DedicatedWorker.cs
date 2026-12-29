@@ -120,7 +120,7 @@ namespace SSHDesk
         public void Activate()
         {
             Line("activate");
-            Response("READY",55);
+            Response("READY",120);
             // Keep only the most recent result in memory. No session contents are logged.
             Task.Run(async delegate {
                 try

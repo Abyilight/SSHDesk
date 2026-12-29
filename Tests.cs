@@ -388,7 +388,7 @@ namespace SSHDesk
             {
                 foreach(string line in new[]{p.Name,p.Sid,password,host}) proc.StandardInput.WriteLine(line);
                 proc.StandardInput.Close();
-                if (!proc.WaitForExit(45000)) {proc.Kill();throw new Exception("Probe timeout");}
+                if (!proc.WaitForExit(90000)) {proc.Kill();throw new Exception("Probe timeout");}
                 Assert(proc.ExitCode==0,"dedicated port end-to-end");
             }
         }

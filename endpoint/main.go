@@ -211,7 +211,9 @@ func (s *endpoint) preflight(id string) error {
 		return e
 	}
 	defer client.Close()
-	timer := time.AfterFunc(20*time.Second, func() { client.Close() })
+	// Windows may have to initialize a new user profile for the first session.
+	deadline := time.Now().Add(75 * time.Second)
+	timer := time.AfterFunc(time.Until(deadline), func() { client.Close() })
 	defer timer.Stop()
 	session, e := client.NewSession()
 	if e != nil {
@@ -219,9 +221,26 @@ func (s *endpoint) preflight(id string) error {
 	}
 	defer session.Close()
 	// Fixed read-only check. This uses the SSH session's token, not the desktop token.
-	out, e := session.Output("powershell.exe -NoLogo -NonInteractive -NoProfile -Command \"[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)\"")
-	if e != nil || strings.Join(strings.Fields(string(out)), " ") != id+" True" {
-		return errors.New("The local SSH check could not confirm the account and active administrator rights. Check the Windows shell and policy.")
+	if _, e := session.StdinPipe(); e != nil {
+		return errors.New("Could not open the Windows shell input.")
+	}
+	output, e := session.StdoutPipe()
+	if e != nil {
+		return errors.New("Could not read the Windows shell output.")
+	}
+	if e = session.Start("powershell.exe -NoLogo -NonInteractive -NoProfile -Command \"[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)\""); e != nil {
+		return errors.New("Windows OpenSSH could not start the account check. Check the Windows shell and policy.")
+	}
+	reader := bufio.NewReader(io.LimitReader(output, 1024))
+	userSID, role := line(reader), line(reader)
+	if !time.Now().Before(deadline) {
+		return errors.New("The Windows shell did not respond within 75 seconds. Check the account profile and local policy.")
+	}
+	if userSID != id {
+		return errors.New("The Windows shell did not return the dedicated account SID. Check PowerShell and local sign-in policy.")
+	}
+	if role != "True" {
+		return errors.New("The session does not have an active administrator token. Check local policy.")
 	}
 	return nil
 }

@@ -35,7 +35,7 @@ jobs:
           $root=Join-Path $env:windir 'System32\OpenSSH'
           & "$root\ssh-keygen.exe" -A
           if ($LASTEXITCODE) {throw 'host key generation failed'}
-          @('Port 24191','ListenAddress 127.0.0.1','Subsystem sftp sftp-server.exe','Match Group administrators','    AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys') | Set-Content -LiteralPath "$d\sshd_config" -Encoding ascii
+          @('Port 24191','SyslogFacility LOCAL0','LogLevel DEBUG2','ListenAddress 127.0.0.1','Subsystem sftp sftp-server.exe','Match Group administrators','    AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys') | Set-Content -LiteralPath "$d\sshd_config" -Encoding ascii
           & "$root\sshd.exe" -t
           if ($LASTEXITCODE) {throw 'base configuration failed'}
           Start-Service sshd
@@ -63,6 +63,7 @@ jobs:
               .\bin\Tests.exe $PWD\bin hosted-only
               if ($LASTEXITCODE) {throw 'Integration check failed'}
           } finally {
+              Get-ChildItem -Path "$env:ProgramData\ssh\logs\*.log" -ErrorAction SilentlyContinue | ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail 220 | Select-String -Pattern 'spawn|session|command|channel|error|denied|exit|fatal|failed|createprocess|user profile' | Select-Object -Last 40 }
               Get-WinEvent -LogName OpenSSH/Operational -MaxEvents 15 -ErrorAction SilentlyContinue | Select-Object Message | Format-List
               Stop-Service sshd -ErrorAction SilentlyContinue
           }
