@@ -15,8 +15,8 @@ using System.Windows.Shapes;
 [assembly: AssemblyTitle("SSH Desk")]
 [assembly: AssemblyDescription("Windows OpenSSH server manager")]
 [assembly: AssemblyProduct("SSH Desk")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
 
@@ -168,12 +168,19 @@ namespace SSHDesk
             Button("CopyError").Click += (o,e) => {
                 try
                 {
-                    Clipboard.SetText("SSH Desk 1.3.0 | Windows "+Environment.OSVersion.Version+" | "+Tools.NativePackage()+"\r\n"+Text("NoticeText").Text);
+                    Clipboard.SetText("SSH Desk 1.4.0 | Windows "+Environment.OSVersion.Version+" | "+Tools.NativePackage()+"\r\n"+Text("NoticeText").Text);
                     Button("CopyError").Content="Copied";
                 }
                 catch (Exception) { Button("CopyError").Content="Try again"; }
             };
             Button("Help").Click += (o,e) => Help();
+            Button("Dedicated").Click += async (o,e) => {
+                if (busy || !AllowDiscard()) return;
+                ClearSecrets();
+                var panel = new DedicatedPanel(this,new DedicatedAccess(),current);
+                panel.Window.ShowDialog();
+                await Reload(false);
+            };
             Button("Reset").Click += (o,e) => { if (current!=null) Populate(current); };
             Button("Apply").Click += async (o,e) => await Apply();
             Button("ChangeSecret").Click += (o,e) => {
@@ -230,7 +237,7 @@ namespace SSHDesk
                     unavailable ? "No eligible local administrator found. Check local accounts in Windows, then click Refresh." :
                     SelectedAdmin==null ? "Select an enabled member of this PC's Administrators group." :
                     current.Config.PasswordRestricted ? "SSH policy may require a key for this administrator. Existing sign-in rules still apply." :
-                    "Use this account's Windows password or configured SSH key. Administrator access can change this PC.";
+                    "Use its Windows password or SSH key. For a blank Windows password, choose SSH admin above.";
             Text("AccountHint").Foreground=Brush(unavailable ? "#965105" : "#586C87");
             Text("AccountHint").Text=hint;
             adminList.IsEnabled=!unavailable;

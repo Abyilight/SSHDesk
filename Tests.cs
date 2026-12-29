@@ -345,6 +345,7 @@ namespace SSHDesk
                 Interface();
                 Startup();
                 AdministratorFlow();
+                DedicatedTests();
                 Validation();
                 Portable();
                 Policy();

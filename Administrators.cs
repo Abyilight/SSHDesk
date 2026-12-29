@@ -100,7 +100,8 @@ namespace SSHDesk
                             CheckCode(status);
                             var user=(User23)Marshal.PtrToStructure(details,typeof(User23));
                             string sid=new SecurityIdentifier(user.Sid).Value;
-                            if (EligibleAdministrator(name,sid,user.Flags,members))
+                            if (!(Marshal.PtrToStringUni(user.Comment)??"").StartsWith(ManagedPrefix,StringComparison.Ordinal) &&
+                                EligibleAdministrator(name,sid,user.Flags,members))
                                 admins.Add(new LocalAdmin(name,sid));
                         }
                         finally { if (details!=IntPtr.Zero) NetApiBufferFree(details); }

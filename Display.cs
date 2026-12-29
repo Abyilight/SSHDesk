@@ -30,6 +30,7 @@ namespace SSHDesk
             Button("Apply").IsEnabled = canEdit;
             Button("Reset").IsEnabled = !value;
             Button("Refresh").IsEnabled = !value;
+            Button("Dedicated").IsEnabled = !value;
             Button("Power").IsEnabled = !value && current!=null;
             if (value)
             {

@@ -16,7 +16,8 @@ namespace SSHDesk
                 "2. Paste the command into a terminal on the other computer. Verify the host key fingerprint the first time you connect.\n" +
                 "3. Type the Windows account password. The terminal will hide the characters.\n\n" +
                 "Windows accounts\nSSH Desk remembers the username for this PC only. A new account is a standard local Windows user. Changing its password affects Windows sign-in.\n\n" +
-                "Administrator\nSelect an existing local administrator and apply. After connecting, use Copy check and paste it into the SSH session. True means this session has administrator rights. False means Windows restricted the session. SSH Desk does not elevate accounts.\n\n" +
+                "Administrator\nUse an existing local administrator with its Windows password or SSH key. Copy check verifies session rights.\n\n" +
+                "SSH admin\nCreate a separate administrator with a dedicated SSH password and port. Keep the SSH admin panel open while connected. Disable access before leaving. Your Windows sign-in is unchanged.\n\n" +
                 "Access\nThe single-account option restricts all SSH sign-ins, including key-based access. The private LAN rule only applies on private networks to this subnet. Other firewall rules remain in effect.\n\n" +
                 "Service and backups\nOpening SSH Desk starts sshd. Click Stop service to turn it off. When editing sshd_config, SSH Desk saves the original as a .bak file in %ProgramData%\\ssh.",
                 "Close",false,true).ShowDialog();
