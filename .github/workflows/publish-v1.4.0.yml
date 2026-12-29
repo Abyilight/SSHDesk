@@ -1,0 +1,36 @@
+name: Publish SSH Desk 1.4.0
+on:
+  push:
+    branches: [downloads/v1.4.0]
+permissions: {}
+jobs:
+  publish:
+    if: github.repository == 'Abyilight/SSHDesk' && github.event.created == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - name: Verify Windows downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch --no-tags --depth=2 https://github.com/Abyilight/SSHDesk.git "$GITHUB_SHA"
+          test "$(git rev-parse "$GITHUB_SHA^")" = "21db8c1b87613f52ab49212307e7a01c40212a7a"
+          git show "21db8c1b87613f52ab49212307e7a01c40212a7a:SHA256SUMS.txt" | tr -d '\r' > SHA256SUMS.txt
+          for file in SSHDesk.exe SSHDesk-English-Portable.zip SSHDesk-source.zip; do
+            git show "$GITHUB_SHA:dist/$file.01" > "$file"
+            git show "$GITHUB_SHA:dist/$file.02" >> "$file"
+          done
+          sha256sum --strict --check SHA256SUMS.txt
+          git show "21db8c1b87613f52ab49212307e7a01c40212a7a:SHA256SUMS.txt" > SHA256SUMS.txt
+          git show "$GITHUB_SHA:dist/RELEASE.md" > RELEASE.md
+      - name: Publish the verified Windows downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v1.4.0 --repo Abyilight/SSHDesk --target 21db8c1b87613f52ab49212307e7a01c40212a7a --latest --title "SSH Desk 1.4.0 for Windows" --notes-file RELEASE.md SSHDesk.exe SSHDesk-English-Portable.zip SSHDesk-source.zip SHA256SUMS.txt
+          gh release view v1.4.0 --repo Abyilight/SSHDesk --json url,assets --jq '{url: .url, assets: [.assets[] | {name, size, digest}]}'
