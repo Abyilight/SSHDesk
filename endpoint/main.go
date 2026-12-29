@@ -191,7 +191,7 @@ func (s *endpoint) native() (*ssh.Client, error) {
 	if err != nil {
 		return nil, errors.New("Windows OpenSSH is not listening on IPv4 loopback.")
 	}
-	c.SetDeadline(time.Now().Add(20 * time.Second))
+	c.SetDeadline(time.Now().Add(45 * time.Second))
 	config := &ssh.ClientConfig{Config: algorithms(), User: s.user,
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 		HostKeyCallback:   ssh.FixedHostKey(s.pinned),
