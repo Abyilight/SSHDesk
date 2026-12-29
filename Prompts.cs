@@ -82,6 +82,28 @@ namespace SSHDesk
                 "Install and start",true);
         }
 
+        internal Window RemovalPrompt(string title,string message,string legacyName)
+        {
+            var dialog=Prompt(title,message,"Delete account");
+            var proceed=(Button)dialog.FindName("Proceed");
+            proceed.Background=Brush("#AC3044");
+            if (legacyName!=null)
+            {
+                ((StackPanel)dialog.FindName("ConfirmIdentity")).Visibility=Visibility.Visible;
+                ((TextBlock)dialog.FindName("IdentityLabel")).Text="Type "+legacyName+" to confirm deletion";
+                var field=(TextBox)dialog.FindName("Identity");
+                proceed.IsEnabled=false;
+                field.TextChanged+=(o,e)=>proceed.IsEnabled=string.Equals(field.Text,legacyName,StringComparison.Ordinal);
+            }
+            return dialog;
+        }
+
+        private bool ConfirmRemoval(string name,string message,bool legacy=false)
+        {
+            if (confirmation!=null) return confirmation(message);
+            return RemovalPrompt("Delete "+name+"?",message,legacy?name:null).ShowDialog()==true;
+        }
+
         private bool Ask(string message,string title="Confirm changes",string action="Continue")
         {
             if (confirmation!=null) return confirmation(message);

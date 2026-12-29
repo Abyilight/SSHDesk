@@ -25,7 +25,12 @@ import (
 )
 
 var invalid = errors.New("invalid request")
-var username = regexp.MustCompile("^[a-z][a-z0-9_-]{0,19}$")
+var username = regexp.MustCompile(`^[\p{L}\p{Nd}_][\p{L}\p{Nd}\p{M}_. -]{0,19}$`)
+
+func validUsername(user string) bool {
+	return username.MatchString(user) && !strings.HasSuffix(user, ".") && !strings.HasSuffix(user, " ")
+}
+
 var sid = regexp.MustCompile("^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-[0-9]+$")
 
 func line(in *bufio.Reader) string {
@@ -49,7 +54,7 @@ func derive(password, salt []byte) []byte {
 }
 
 func verify(password, record []byte) bool {
-	if len(record) != 48 || len(password) < 12 || len(password) > 508 {
+	if len(record) != 48 || len(password) == 0 || len(password) > 508 {
 		return false
 	}
 	hash := derive(password, record[:16])
@@ -61,7 +66,7 @@ func verify(password, record []byte) bool {
 // No command line, log, environment variable or disk file contains a password.
 func readPassword(in *bufio.Reader) ([]byte, error) {
 	n, e := strconv.Atoi(line(in))
-	if e != nil || n < 12 || n > 508 {
+	if e != nil || n <= 0 || n > 508 {
 		return nil, invalid
 	}
 	p := make([]byte, n)
@@ -100,6 +105,9 @@ type endpoint struct {
 	verifier      []byte
 	host, client  ssh.Signer
 	pinned        ssh.PublicKey
+	clients       sync.Mutex
+	next          uint64
+	online        map[uint64]net.Conn
 	throttle      sync.Mutex
 	attempts      map[string][]time.Time
 	slots         chan struct{}
@@ -117,7 +125,7 @@ func parseEndpoint(in *bufio.Reader) (*endpoint, string, string, error) {
 	p, err := netip.ParsePrefix(line(in))
 	port, e := strconv.Atoi(line(in))
 	backend, b := strconv.Atoi(line(in))
-	if !username.MatchString(user) || !sid.MatchString(id) || err != nil || !allowedNetwork(p) || e != nil || b != nil || port == backend || port < 1 || port > 65535 || backend < 1 || backend > 65535 {
+	if !validUsername(user) || !sid.MatchString(id) || err != nil || !allowedNetwork(p) || e != nil || b != nil || port == backend || port < 1 || port > 65535 || backend < 1 || backend > 65535 {
 		return nil, "", "", invalid
 	}
 	hash := decode(line(in), 48)
@@ -139,9 +147,9 @@ func parseEndpoint(in *bufio.Reader) (*endpoint, string, string, error) {
 	if e != nil {
 		return nil, "", "", e
 	}
-	return &endpoint{user: user, network: p, backend: "127.0.0.1:" + strconv.Itoa(backend),
+	return &endpoint{user: strings.ToLower(user), network: p, backend: "127.0.0.1:" + strconv.Itoa(backend),
 			verifier: hash, host: host, client: ephemeral, pinned: key,
-			attempts: map[string][]time.Time{}, slots: make(chan struct{}, 12), hashing: make(chan struct{}, 2)},
+			online: make(map[uint64]net.Conn), attempts: map[string][]time.Time{}, slots: make(chan struct{}, 12), hashing: make(chan struct{}, 2)},
 		net.JoinHostPort(p.Addr().String(), strconv.Itoa(port)), id, nil
 }
 
@@ -169,7 +177,7 @@ func (s *endpoint) allow(ip string, now time.Time) bool {
 
 func (s *endpoint) login(ip, user string, password []byte) bool {
 	defer clear(password)
-	if !s.allow(ip, time.Now()) || user != s.user {
+	if !s.allow(ip, time.Now()) || !validUsername(user) || !strings.EqualFold(user, s.user) {
 		return false
 	}
 	select {
@@ -245,6 +253,42 @@ func (s *endpoint) preflight(id string) error {
 	return nil
 }
 
+// IDs are unique for this worker's lifetime, even if a TCP tuple is reused.
+// Only an authenticated connection with a verified local peer is published.
+func (s *endpoint) track(c net.Conn) uint64 {
+	s.clients.Lock()
+	defer s.clients.Unlock()
+	s.next++
+	s.online[s.next] = c
+	return s.next
+}
+
+func (s *endpoint) untrack(id uint64) {
+	s.clients.Lock()
+	delete(s.online, id)
+	s.clients.Unlock()
+}
+
+func (s *endpoint) control(in *bufio.Reader) {
+	for {
+		msg := line(in)
+		if msg == "" {
+			return
+		}
+		value, ok := strings.CutPrefix(msg, "DROP ")
+		id, err := strconv.ParseUint(value, 10, 64)
+		if !ok || err != nil {
+			continue
+		}
+		s.clients.Lock()
+		c := s.online[id]
+		s.clients.Unlock()
+		if c != nil {
+			c.Close()
+		}
+	}
+}
+
 // Serve one channel at a time per connection. Global forwarding requests,
 // agent channels and X11 requests never reach the native service.
 func (s *endpoint) serve(c net.Conn) {
@@ -253,7 +297,7 @@ func (s *endpoint) serve(c net.Conn) {
 	if !s.network.Contains(ip) {
 		return
 	}
-	cfg := &ssh.ServerConfig{Config: algorithms(), MaxAuthTries: 3, ServerVersion: "SSH-2.0-SSHDesk_1.4",
+	cfg := &ssh.ServerConfig{Config: algorithms(), MaxAuthTries: 3, ServerVersion: "SSH-2.0-SSHDesk_1.5.2",
 		PasswordCallback: func(meta ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
 			if !s.login(ip.String(), meta.User(), p) {
 				fmt.Println("DENIED", ip)
@@ -276,8 +320,10 @@ func (s *endpoint) serve(c net.Conn) {
 		return
 	}
 	defer local.Close()
-	fmt.Println("OPEN", ip)
-	defer fmt.Println("CLOSED", ip)
+	id := s.track(c)
+	defer s.untrack(id)
+	fmt.Println("OPEN", ip, id, c.RemoteAddr().(*net.TCPAddr).Port, local.LocalAddr().(*net.TCPAddr).Port)
+	defer fmt.Println("CLOSED", ip, id)
 	go func() { local.Wait(); conn.Close() }()
 	active := make(chan struct{}, 1)
 	for incoming := range channels {
@@ -294,30 +340,28 @@ func (s *endpoint) serve(c net.Conn) {
 	}
 }
 
-func forwardRequests(target ssh.Channel, requests <-chan *ssh.Request, fromClient bool) {
-	for r := range requests {
-		allowed := false
-		if fromClient {
-			switch r.Type {
-			case "pty-req", "shell", "exec", "window-change", "signal", "break", "env":
-				allowed = true
-			case "subsystem":
-				var sub struct{ Name string }
-				allowed = ssh.Unmarshal(r.Payload, &sub) == nil && sub.Name == "sftp"
-			}
-		} else {
-			switch r.Type {
-			case "exit-status", "exit-signal", "xon-xoff":
-				allowed = true
-			}
+func forwardRequest(target ssh.Channel, r *ssh.Request, fromClient bool) {
+	allowed := false
+	if fromClient {
+		switch r.Type {
+		case "pty-req", "shell", "exec", "window-change", "signal", "break", "env":
+			allowed = true
+		case "subsystem":
+			var sub struct{ Name string }
+			allowed = ssh.Unmarshal(r.Payload, &sub) == nil && sub.Name == "sftp"
 		}
-		ok := false
-		if allowed {
-			ok, _ = target.SendRequest(r.Type, r.WantReply, r.Payload)
+	} else {
+		switch r.Type {
+		case "exit-status", "exit-signal", "xon-xoff":
+			allowed = true
 		}
-		if r.WantReply {
-			r.Reply(ok, nil)
-		}
+	}
+	ok := false
+	if allowed {
+		ok, _ = target.SendRequest(r.Type, r.WantReply, r.Payload)
+	}
+	if r.WantReply {
+		r.Reply(ok, nil)
 	}
 }
 
@@ -333,15 +377,33 @@ func bridge(local *ssh.Client, incoming ssh.NewChannel) {
 		return
 	}
 	defer a.Close()
-	go forwardRequests(b, ar, true)
 	go func() { io.Copy(b, a); b.CloseWrite() }()
 	go func() { io.Copy(b.Stderr(), a.Stderr()) }()
 	var writers sync.WaitGroup
 	writers.Add(2)
 	go func() { defer writers.Done(); io.Copy(a, b) }()
 	go func() { defer writers.Done(); io.Copy(a.Stderr(), b.Stderr()) }()
-	forwardRequests(a, br, false)
-	writers.Wait()
+	// A short command may close the backend immediately after replying to
+	// "exec". Never close the client channel before forwarding that reply.
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		for r := range br {
+			forwardRequest(a, r, false)
+		}
+	}()
+	for {
+		select {
+		case r, ok := <-ar:
+			if !ok {
+				return
+			}
+			forwardRequest(b, r, true)
+		case <-ended:
+			writers.Wait()
+			return
+		}
+	}
 }
 
 func run(in *bufio.Reader) error {
@@ -369,7 +431,7 @@ func run(in *bufio.Reader) error {
 	if line(in) != "activate" {
 		return invalid
 	}
-	go func() { io.Copy(io.Discard, in); os.Exit(0) }()
+	go func() { s.control(in); os.Exit(0) }()
 	if e = s.preflight(id); e != nil {
 		return e
 	}

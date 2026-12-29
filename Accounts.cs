@@ -98,7 +98,7 @@ namespace SSHDesk
             {
                 User23 info = (User23)Marshal.PtrToStructure(buffer, typeof(User23));
                 if ((Marshal.PtrToStringUni(info.Comment)??"").StartsWith(ManagedPrefix,StringComparison.Ordinal))
-                    throw new InvalidOperationException("Use SSH admin to manage this dedicated account.");
+                    throw new InvalidOperationException("Select this dedicated administrator in SSH accounts.");
                 if ((info.Flags & 0x12) != 0) throw new InvalidOperationException("This account is disabled or locked. Choose a different local account.");
                 return true;
             }
@@ -112,6 +112,7 @@ namespace SSHDesk
             bool exists = Exists(change.User);
             if (exists && change.Create) throw new InvalidOperationException("That name is taken. Choose a different name or select Existing account.");
             if (!exists && !change.Create) throw new InvalidOperationException("This PC has no local account with that name. Select New account to create one.");
+            if (change.AccessUser!=null) change.CheckAccessUser(Users());
             if (change.Admin!=null) change.CheckAdmin(Administrators());
         }
 
@@ -120,6 +121,7 @@ namespace SSHDesk
         public static string Commit(Change change)
         {
             // If membership changed while the service was restarting, roll back the SSH edits.
+            if (change.AccessUser!=null) { change.CheckAccessUser(Users()); return ""; }
             if (change.Admin!=null) { change.CheckAdmin(Administrators()); return ""; }
             if (!change.ChangePassword && !change.Create) return "";
             IntPtr next = IntPtr.Zero, previous = IntPtr.Zero;
@@ -136,13 +138,16 @@ namespace SSHDesk
                 var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
                 string fullName = users.Translate(typeof(NTAccount)).Value;
                 string group = fullName.Substring(fullName.LastIndexOf('\\') + 1);
+                DedicatedFiles.EnsureRoot();
+                string id=Guid.NewGuid().ToString("N");
                 var info = new User1
                 {
                     Name = change.User, Password = next, Privilege = 1, Flags = 0x0201,
-                    Comment = "Standard local account created with SSH Desk"
+                    Comment = StandardPrefix+id
                 };
                 int parameter;
                 CheckCode(NetUserAdd(null, 1, ref info, out parameter));
+                string warning="";
                 // Use the local SID rather than a domain-qualified name, including on localized Windows.
                 try
                 {
@@ -151,7 +156,11 @@ namespace SSHDesk
                     try
                     {
                         var local = (User23)Marshal.PtrToStructure(data, typeof(User23));
+                        if (Marshal.PtrToStringUni(local.Comment)!=info.Comment)
+                            throw new InvalidOperationException("The newly created Windows account changed.");
                         IntPtr sid = local.Sid;
+                        try {RecordStandard(change.User,new SecurityIdentifier(sid).Value,id);}
+                        catch (Exception ex) {warning="Account created, but deletion in SSH Desk is unavailable. "+ex.Message;}
                         int result = NetLocalGroupAddMembers(null, group, 0, ref sid, 1);
                         if (result != 1378) CheckCode(result);
                     }
@@ -159,9 +168,9 @@ namespace SSHDesk
                 }
                 catch (Exception e)
                 {
-                    return "Windows created the account but could not add it to the local Users group. Check group membership on this PC.\n" + e.Message;
+                    return "Windows created the account but could not confirm Users group membership. Check the account on this PC.\n" + e.Message+"\n"+warning;
                 }
-                return "";
+                return warning;
             }
             finally
             {

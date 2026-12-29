@@ -8,6 +8,10 @@
             <TextBlock x:Name="Host" FontSize="13" Foreground="#4064A5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
             <TextBlock x:Name="TitleText" FontWeight="SemiBold" FontSize="23" TextWrapping="Wrap" Margin="0,5,0,12"/>
             <TextBlock x:Name="Body" TextWrapping="Wrap" LineHeight="21" Foreground="#324560"/>
+            <StackPanel x:Name="ConfirmIdentity" Visibility="Collapsed" Margin="0,16,0,0">
+                <TextBlock x:Name="IdentityLabel" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,7"/>
+                <TextBox x:Name="Identity" MaxLength="20" AutomationProperties.Name="Confirm username" SpellCheck.IsEnabled="False"/>
+            </StackPanel>
             <StackPanel x:Name="Setup" Visibility="Collapsed" Margin="0,18,0,0">
                 <TextBlock Text="Installation source" FontWeight="SemiBold" Margin="0,0,0,8"/>
                 <Border Background="#F3F7FD" BorderBrush="#DCE4F0" CornerRadius="9" BorderThickness="1" Padding="14">

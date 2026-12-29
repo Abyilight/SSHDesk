@@ -15,6 +15,7 @@ namespace SSHDesk
         void Start(bool install, bool enable, string source=null);
         void Stop();
         string Apply(Change change);
+        string DeleteStandard(LocalUser selected,Status expected);
     }
 
     // The same ordering and rollback run in both production and the isolated tests.
@@ -114,8 +115,12 @@ namespace SSHDesk
             var s = new Status { Installed = exe != null, User = Accounts.Preferred(),
                 SupportsFeature = Environment.OSVersion.Version >= new Version(10,0,17763) };
             if (!s.Installed) return s;
-            try { s.Admins=Accounts.Administrators(); }
-            catch (Exception e) { s.AdminError="Could not verify local administrators. "+e.Message; }
+            try
+            {
+                s.Users=Accounts.Users();
+                s.Admins=s.Users.Where(u=>u.Admin).Select(u=>new LocalAdmin(u.Name,u.Sid)).ToArray();
+            }
+            catch (Exception e) { s.AdminError="Could not list local accounts. "+e.Message; }
             using (var service = new ServiceController("sshd"))
             {
                 WaitStable(service);
@@ -127,7 +132,11 @@ namespace SSHDesk
                 try
                 {
                     s.Config = new SshConfig(new ConfigFile(Tools.ConfigPath).Read());
-                    if (s.Config.Only != "") s.User = s.Config.Only;
+                    if (s.Config.Only != "")
+                    {
+                        var account=s.Users.FirstOrDefault(u=>u.Matches(s.Config.Only));
+                        s.User=account==null?s.Config.Only:account.Name;
+                    }
                 }
                 catch (Exception e) { s.ConfigError = "Could not read sshd_config.\n" + e.Message; }
             }
@@ -204,6 +213,35 @@ namespace SSHDesk
             if (Tools.ServerPath() != null) BringDown();
         }
 
+        public string DeleteStandard(LocalUser selected,Status expected)
+        {
+            var current=Inspect();
+            string after=current.PlanRemoval(selected,expected);
+            // Never unblock an existing login just to remove its account. Remove
+            // the exact managed deny entry only after Windows confirms deletion.
+            string warning=Accounts.RemoveStandard(selected);
+            if (after==current.Config.Text) return warning;
+            try
+            {
+                var file=new ConfigFile(Tools.ConfigPath);
+                string exe=Tools.ServerPath();
+                if (exe==null) throw new InvalidOperationException("OpenSSH is no longer installed.");
+                var cleanup=new Transaction {
+                    WriteConfig=()=>file.Replace(current.Config.Text,after,path=>Tools.Validate(exe,path)),
+                    RestoreConfig=file.Restore,
+                    EnsureListening=()=>{if (current.Running) {BringDown();BringUp();Verify(current.LivePort);}},
+                    RestoreService=()=>{if (current.Running) {BringDown();BringUp();Verify(current.LivePort);}},
+                    CommitUser=()=>""
+                };
+                cleanup.Run();
+            }
+            catch (Exception ex)
+            {
+                return (warning+"\nThe SSH block could not be cleared. Check sshd_config and the service before reusing this name. "+ex.Message).Trim();
+            }
+            return warning;
+        }
+
         public string Apply(Change change)
         {
             change.Check();
@@ -250,6 +288,7 @@ namespace SSHDesk
             }
             transaction.CommitUser = () => Accounts.Commit(change);
             string result = transaction.Run();
+            if (change.AccessUser!=null) return result;
             return (result + "\n" + Accounts.Remember(change.User)).Trim();
         }
     }

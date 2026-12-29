@@ -30,7 +30,10 @@ namespace SSHDesk
             Button("Apply").IsEnabled = canEdit;
             Button("Reset").IsEnabled = !value;
             Button("Refresh").IsEnabled = !value;
-            Button("Dedicated").IsEnabled = !value;
+            Find<Border>("DirectoryCard").IsEnabled=!value && current!=null;
+            Find<ContentControl>("DedicatedHost").IsEnabled=!value && current!=null;
+            Button("Dedicated").IsEnabled = !value && current!=null;
+            Button("AddWindows").IsEnabled = canEdit;
             Button("Power").IsEnabled = !value && current!=null;
             if (value)
             {
@@ -53,6 +56,8 @@ namespace SSHDesk
             var selection=SelectedAdmin;
             bool samePc=current!=null && s.Computer==current.Computer;
             current = s;
+            ResetDedicatedView();
+            MergeAccounts(s);
             Text("Computer").Text=s.Computer;
             Text("Computer").ToolTip="This computer  ·  "+s.Computer;
             filling = true;
@@ -68,16 +73,16 @@ namespace SSHDesk
             confirmedAdmin=keepAdmin ? preferred : null;
             adminList.ItemsSource=s.Admins;
             adminList.SelectedItem=invalidated ? null : preferred ?? (s.Admins.Length==1 ? s.Admins[0] : null);
-            if (keepAdmin || invalidated) admin.IsChecked=true;
+            if (keepAdmin || invalidated || (preferred!=null && s.Users.Any(u=>u.Sid==preferred.Sid))) admin.IsChecked=true;
             else existing.IsChecked=true;
             user.Text=existingName=s.User;
             port.Text=s.Config.Port.ToString();
-            port.IsEnabled=s.Config.Locked=="";
+            port.IsEnabled=s.Config.Locked=="" && !s.Config.Dedicated;
             single.IsChecked=s.Config.Only!="";
-            single.IsEnabled=!s.Config.AccessRules && s.Config.Locked=="";
+            single.IsEnabled=!s.Config.Dedicated && !s.Config.AccessRules && s.Config.Locked=="";
             lan.IsChecked=s.LanPort>0;
             lan.IsEnabled=s.RuleError=="" && s.Config.Locked=="";
-            Text("SingleDetail").Text = s.Config.AccessRules || s.Config.Locked!="" ? "Existing access rules in sshd_config apply." :
+            Text("SingleDetail").Text = s.Config.Dedicated ? "Disable SSH admins to change this rule or port." : s.Config.AccessRules || s.Config.Locked!="" ? "Existing access rules in sshd_config apply." :
                 "Blocks all other SSH accounts on this PC.";
             Text("LanDetail").Text = s.RuleError!="" ? "Check the Windows Firewall service." :
                 "Adds a rule for this private subnet only.";
@@ -85,6 +90,7 @@ namespace SSHDesk
             filling=false;
             UpdateMode();
             SetBusy(false,"");
+            PaintDirectory();
             string issue = new[]{ s.Problem, !s.Installed ? "Choose Install and start. If Windows Update fails, select Bundled offline installer or local feature media." : "",
                 s.Disabled ? "sshd is disabled. Starting it requires switching the service to Manual." : "",
                 s.ConfigError, s.Config.Locked, s.RuleError, s.Config.PasswordRestricted ? "SSH policy restricts password sign-in on this PC. Review the authentication settings." : "",
@@ -107,11 +113,28 @@ namespace SSHDesk
             Find<System.Windows.Shapes.Path>("PowerIcon").Data=Geometry.Parse(online ? "M0,0 H10 V10 H0 Z" : "M0,0 L10,6 0,12 Z");
             if (current==null || !current.Addresses.Contains(selectedIP))
                 selectedIP = current==null ? null : current.Addresses.FirstOrDefault();
-            command = current==null ? "" : current.Command(selectedIP);
+            if (showDedicated && current!=null)
+            {
+                command=DedicatedCommand();
+                Text("Command").Text=command!="" ? command : "Start this SSH admin to get the command";
+                Text("Command").ToolTip=command==""?null:command;
+                Text("CopyLabel").Text="Copy";
+                Button("Address").IsEnabled=false;
+                Button("Copy").IsEnabled=command!="";
+                return;
+            }
+            var selected=NativeChoice();
+            bool pendingUser=current!=null && (create.IsChecked==true ||
+                (existing.IsChecked==true && selected==null && !string.Equals(user.Text.Trim(),current.User,StringComparison.OrdinalIgnoreCase)));
+            bool unavailable=selected!=null && selected.Unavailable;
+            command = current==null || pendingUser || unavailable ? "" : current.Command(selectedIP,selected!=null?selected.Name:current.User);
             bool waiting=admin.IsChecked==true && (SelectedAdmin==null || confirmedAdmin==null ||
                 SelectedAdmin.Sid!=confirmedAdmin.Sid || dirty);
             if (waiting) command="";
             Text("Command").Text = waiting ? (SelectedAdmin==null ? "Choose a local administrator" : "Apply to update the SSH command") :
+                unavailable ? "This Windows account is unavailable" :
+                pendingUser ? "Apply to update the SSH command" :
+                current!=null && current.Config.IsExcluded(selected==null?current.User:selected.Name) ? "SSH access is blocked for this user" :
                 command!="" ? command : !live ? "Start SSH to see the connection command" :
                 "Choose a local account and an IP address";
             Text("Command").ToolTip = command=="" ? null : command;

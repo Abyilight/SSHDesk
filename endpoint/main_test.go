@@ -34,19 +34,52 @@ const testPassword = "fixture-credential-not-for-use"
 const testSID = "S-1-5-21-1-2-3-1002"
 
 func fixture(t *testing.T) (*endpoint, ssh.Signer) {
+	return customFixture(t, "sshops", testPassword)
+}
+
+func customFixture(t *testing.T, user, password string) (*endpoint, ssh.Signer) {
 	nativeHost := signer(t)
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	hash := append(salt, derive([]byte(testPassword), salt)...)
+	hash := append(salt, derive([]byte(password), salt)...)
 	seed := make([]byte, 32)
 	rand.Read(seed)
-	args := fmt.Sprintf("sshops\n%s\n127.0.0.1/32\n2222\n22\n%s\n%s\n%s", testSID,
+	args := fmt.Sprintf("%s\n%s\n127.0.0.1/32\n2222\n22\n%s\n%s\n%s", user, testSID,
 		base64.StdEncoding.EncodeToString(hash), base64.StdEncoding.EncodeToString(seed), ssh.MarshalAuthorizedKey(nativeHost.PublicKey()))
 	s, addr, id, e := parseEndpoint(bufio.NewReader(strings.NewReader(args)))
 	if e != nil || addr != "127.0.0.1:2222" || id != testSID {
 		t.Fatal(addr, id, e)
 	}
 	return s, nativeHost
+}
+
+func TestShortLoginAndName(t *testing.T) {
+	for _, bad := range []string{"", "-v", "a*", "a.b.", "x ", "x\ny", "a@host", "a,b", " longer", "123456789012345678901"} {
+		if validUsername(bad) {
+			t.Fatalf("unsafe name %q accepted", bad)
+		}
+	}
+	for _, name := range []string{"_QA", "1Dev.Test", "小李 QA", "ABC", "012"} {
+		if !validUsername(name) {
+			t.Fatalf("rejected name %q", name)
+		}
+	}
+	for _, input := range []string{"0\n", "-1\n", "509\n", "2\nx"} {
+		if _, err := readPassword(bufio.NewReader(strings.NewReader(input))); err == nil {
+			t.Fatal("accepted invalid password length")
+		}
+	}
+	secret, err := readPassword(bufio.NewReader(strings.NewReader("1\nZ")))
+	if err != nil || string(secret) != "Z" {
+		t.Fatal("cannot read one-byte password")
+	}
+	s, _ := customFixture(t, "9Dev.Team", "Z")
+	if s.user != "9dev.team" || !s.login("fixture", "9DEV.team", secret) || secret[0] != 0 {
+		t.Fatal("valid mixed-case login or clearing failed")
+	}
+	if s.login("fixture", s.user, []byte("z")) || s.login("fixture", "another", []byte("Z")) || s.login("fixture", s.user, nil) {
+		t.Fatal("accepted incorrect credential")
+	}
 }
 
 func TestNetworkAndLimits(t *testing.T) {
@@ -129,8 +162,68 @@ func fakeNative(t *testing.T, s *endpoint, host ssh.Signer) {
 	}()
 }
 
-func TestPasswordEndpoint(t *testing.T) {
+// Always use loopback sockets and a fake backend. Override only the TCP peer
+// address to exercise the real production check before any SSH handshake.
+type lanClient struct {
+	net.Conn
+	peer *net.TCPAddr
+}
+
+func (c lanClient) RemoteAddr() net.Addr { return c.peer }
+
+func TestPrivateSubnetFilter(t *testing.T) {
 	s, key := fixture(t)
+	s.network = netip.MustParsePrefix("192.168.1.27/24")
+	fakeNative(t, s, key)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	for _, addr := range []string{"192.168.2.27", "192.168.0.255", "10.1.1.1", "198.51.100.7", "::1", "192.168.1.75"} {
+		t.Run(addr, func(t *testing.T) {
+			client, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			server, err := ln.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer := &net.TCPAddr{IP: net.ParseIP(addr), Port: 45001}
+			go s.serve(lanClient{server, peer})
+			client.SetDeadline(time.Now().Add(5 * time.Second))
+			if addr != "192.168.1.75" {
+				var first [1]byte
+				if n, e := client.Read(first[:]); n != 0 || e != io.EOF {
+					t.Fatal("out-of-subnet client reached SSH handshake", n, e)
+				}
+				return
+			}
+			cfg := &ssh.ClientConfig{User: s.user, Auth: []ssh.AuthMethod{ssh.Password(testPassword)}, HostKeyCallback: ssh.FixedHostKey(s.host.PublicKey())}
+			conn, chans, reqs, err := ssh.NewClientConn(client, ln.Addr().String(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sshClient := ssh.NewClient(conn, chans, reqs)
+			defer sshClient.Close()
+			session, err := sshClient.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			out, err := session.Output("test-only")
+			if err != nil || string(out) != "response" {
+				t.Fatal("same-subnet client failed", string(out), err)
+			}
+		})
+	}
+}
+
+func TestPasswordEndpoint(t *testing.T) {
+	const password = "test"
+	s, key := customFixture(t, "Dev Ops", password)
 	fakeNative(t, s, key)
 	if s.preflight(testSID+"1") == nil {
 		t.Fatal("wrong Windows SID accepted")
@@ -159,12 +252,12 @@ func TestPasswordEndpoint(t *testing.T) {
 		}
 	}()
 	dial := func(password string) (*ssh.Client, error) {
-		return ssh.Dial("tcp", ln.Addr().String(), &ssh.ClientConfig{User: s.user, Auth: []ssh.AuthMethod{ssh.Password(password)}, HostKeyCallback: ssh.FixedHostKey(s.host.PublicKey()), Timeout: 5 * time.Second})
+		return ssh.Dial("tcp", ln.Addr().String(), &ssh.ClientConfig{User: "Dev Ops", Auth: []ssh.AuthMethod{ssh.Password(password)}, HostKeyCallback: ssh.FixedHostKey(s.host.PublicKey()), Timeout: 5 * time.Second})
 	}
 	if _, e = dial("incorrect test password"); e == nil {
 		t.Fatal("accepted invalid password")
 	}
-	client, e := dial(testPassword)
+	client, e := dial(password)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -181,5 +274,48 @@ func TestPasswordEndpoint(t *testing.T) {
 	session.Stderr = &stderr
 	if e = session.Run("test-only"); e != nil || stdout.String() != "response" || stderr.String() != "diagnostic" {
 		t.Fatal(e, stdout.String(), stderr.String())
+	}
+	// Drop the authenticated TCP connection through the same control path
+	// used by SSH Desk and confirm the SSH client observes the closure.
+	s.clients.Lock()
+	var id uint64
+	for id = range s.online {
+		break
+	}
+	s.clients.Unlock()
+	if id == 0 {
+		t.Fatal("missing authenticated connection")
+	}
+	s.control(bufio.NewReader(strings.NewReader(fmt.Sprintf("DROP %d\n", id))))
+	done := make(chan struct{})
+	go func() { client.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("disconnect timed out")
+	}
+}
+
+func TestDisconnectOnlyChosenClient(t *testing.T) {
+	s, _ := fixture(t)
+	a, first := net.Pipe()
+	b, second := net.Pipe()
+	defer first.Close()
+	defer second.Close()
+	defer a.Close()
+	defer b.Close()
+	id, other := s.track(a), s.track(b)
+	s.control(bufio.NewReader(strings.NewReader(fmt.Sprintf("WRONG %d\nDROP %d\n", other, id))))
+	first.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := first.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatal("selected client still open", err)
+	}
+	s.untrack(id)
+	s.control(bufio.NewReader(strings.NewReader(fmt.Sprintf("DROP %d\n", id))))
+	go b.Write([]byte{42})
+	second.SetReadDeadline(time.Now().Add(time.Second))
+	data := make([]byte, 1)
+	if _, err := second.Read(data); err != nil || data[0] != 42 {
+		t.Fatal("other client interrupted", err)
 	}
 }

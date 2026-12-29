@@ -18,6 +18,11 @@ func restrictedWorker() error {
 		return e
 	}
 	current := windows.GetCurrentProcessToken()
+	identity, e := current.GetTokenUser()
+	if e != nil {
+		return e
+	}
+	system := identity.User.Sid.IsWellKnown(windows.WinLocalSystemSid)
 	groups, e := current.GetTokenGroups()
 	if e != nil {
 		return e
@@ -29,6 +34,12 @@ func restrictedWorker() error {
 		}
 	}
 	if !enabled {
+		if system {
+			ok, err := current.IsRestricted()
+			if err != nil || !ok {
+				return errors.New("unrestricted service worker")
+			}
+		}
 		return nil
 	}
 	if len(os.Args) > 1 {
@@ -42,8 +53,23 @@ func restrictedWorker() error {
 	defer original.Close()
 	deny := windows.SIDAndAttributes{Sid: admin}
 	create := windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateRestrictedToken")
+	// Removing Administrators alone is insufficient for a service token:
+	// require a second successful DACL check against non-privileged SIDs.
+	var restrict []windows.SIDAndAttributes
+	var restrictPtr *windows.SIDAndAttributes
+	if system {
+		for _, kind := range []windows.WELL_KNOWN_SID_TYPE{windows.WinRestrictedCodeSid, windows.WinWorldSid, windows.WinBuiltinUsersSid, windows.WinAuthenticatedUserSid} {
+			sid, err := windows.CreateWellKnownSid(kind)
+			if err != nil {
+				return err
+			}
+			restrict = append(restrict, windows.SIDAndAttributes{Sid: sid})
+		}
+		restrictPtr = &restrict[0]
+	}
 	const disableMaxPrivilege = 1
-	ok, _, e := create.Call(uintptr(original), disableMaxPrivilege, 1, uintptr(unsafe.Pointer(&deny)), 0, 0, 0, 0, uintptr(unsafe.Pointer(&limited)))
+	ok, _, e := create.Call(uintptr(original), disableMaxPrivilege, 1, uintptr(unsafe.Pointer(&deny)), 0, 0, uintptr(len(restrict)), uintptr(unsafe.Pointer(restrictPtr)), uintptr(unsafe.Pointer(&limited)))
+	runtime.KeepAlive(restrict)
 	if ok == 0 {
 		return fmt.Errorf("restrict privileges: %w", e)
 	}
@@ -74,7 +100,11 @@ func runIsolated(token windows.Token) (uint32, error) {
 	if e != nil {
 		return 1, e
 	}
-	sd, e := windows.SecurityDescriptorFromString("D:P(A;;GA;;;SY)(A;;GA;;;" + u.User.Sid.String() + ")S:(ML;;NW;;;ME)")
+	ownerSID := u.User.Sid.String()
+	if u.User.Sid.IsWellKnown(windows.WinLocalSystemSid) {
+		ownerSID = "RC" // restricted code SID, for the second access check
+	}
+	sd, e := windows.SecurityDescriptorFromString("D:P(A;;GA;;;SY)(A;;GA;;;" + ownerSID + ")S:(ML;;NW;;;ME)")
 	if e != nil {
 		return 1, e
 	}

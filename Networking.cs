@@ -9,7 +9,7 @@ using System.Net.Sockets;
 
 namespace SSHDesk
 {
-    internal static class Listeners
+    internal static partial class Listeners
     {
         [StructLayout(LayoutKind.Sequential)]
         private struct ServiceStatus
@@ -27,13 +27,13 @@ namespace SSHDesk
         [DllImport("iphlpapi.dll")]
         private static extern int GetExtendedTcpTable(IntPtr table, ref int bytes, bool sort, int family, int category, int reserved);
 
-        private static uint ServerProcess()
+        internal static uint ServerProcess(string name="sshd")
         {
             IntPtr manager = OpenSCManager(null,null,1);
             if (manager == IntPtr.Zero) throw new Win32Exception();
             try
             {
-                IntPtr service = OpenService(manager,"sshd",4);
+                IntPtr service = OpenService(manager,name,4);
                 if (service == IntPtr.Zero) throw new Win32Exception();
                 try
                 {

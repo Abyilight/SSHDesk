@@ -27,6 +27,23 @@ namespace SSHDesk
                 && !name.EndsWith(".", StringComparison.Ordinal) && !name.EndsWith(" ",StringComparison.Ordinal);
         }
 
+        // Windows account names keep their spelling in the UI. Only the
+        // OpenSSH rule token is lowercased and quoted when necessary.
+        public static string RuleUser(string name)
+        {
+            if (!ValidName(name)) throw new ArgumentException("Choose a valid local account.");
+            name=name.ToLowerInvariant();
+            return name.Contains(" ") ? "\""+name+"\"" : name;
+        }
+
+        public static string Command(string name,int port,string ip)
+        {
+            IPAddress address;
+            if (!ValidName(name) || port<1 || port>65535 || !IPAddress.TryParse(ip,out address)) return "";
+            string login = name.Contains(" ") ? "-l \"" + name + "\" " : name + "@";
+            return "ssh -p " + port.ToString(CultureInfo.InvariantCulture) + " " + login + address;
+        }
+
         public static bool Same(SecureString x, SecureString y)
         {
             if (x.Length != y.Length) return false;
@@ -48,10 +65,15 @@ namespace SSHDesk
             }
         }
 
+        public static void PasswordLength(SecureString value)
+        {
+            if (value==null || value.Length==0) throw new ArgumentException("Enter a password.");
+            if (value.Length>127) throw new ArgumentException("Use at most 127 characters for the password.");
+        }
+
         public static void Password(SecureString next, SecureString confirm)
         {
-            if (next == null || next.Length < 12 || next.Length > 127)
-                throw new ArgumentException("Use 12 to 127 characters for the new password.");
+            PasswordLength(next);
             if (confirm == null || !Same(next, confirm))
                 throw new ArgumentException("The new passwords do not match. Enter them again.");
             IntPtr p = Marshal.SecureStringToGlobalAllocUnicode(next);
@@ -84,6 +106,45 @@ namespace SSHDesk
         private readonly List<int> boundPorts = new List<int>();
         private readonly bool needsPortLine;
         private readonly Span managed;
+        private const string BlockTag = "# SSHDesk.Block";
+        private readonly Dictionary<string,Span> blocked = new Dictionary<string,Span>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Regex Denied = new Regex(@"^DenyUsers (?:""(?<account>[^""]+)""|(?<account>[^ ]+)) # SSHDesk\.Block$");
+        public readonly bool Dedicated;
+        public bool IsBlocked(string name) { return name!=null && blocked.ContainsKey(name); }
+        public bool IsExcluded(string name)
+        {
+            return IsBlocked(name) || (Only!="" && !string.Equals(Only,name,StringComparison.OrdinalIgnoreCase));
+        }
+
+        public string Access(string name,bool block)
+        {
+            if (!Input.ValidName(name)) throw new ArgumentException("Choose a valid local account.");
+            if (Locked!="" || AccessRules || Only!="")
+                throw new InvalidOperationException("Resolve the existing access rules first. No SSH policy was replaced.");
+            name=name.ToLowerInvariant();
+            Span span;
+            bool exists=blocked.TryGetValue(name,out span);
+            if (exists==block) return Text;
+            if (!block) return Text.Remove(span.Start,span.Length);
+            return "DenyUsers "+Input.RuleUser(name)+" "+BlockTag+newline+Text;
+        }
+
+        internal string AfterDeletion(string name)
+        {
+            if (string.Equals(Only,name,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("This is the only allowed SSH account. Choose another account or clear 'Allow only this account' and apply the change first.");
+            Span rule;
+            if (!blocked.TryGetValue(name,out rule)) return Text;
+            if (Locked!="" || AccessRules) throw new InvalidOperationException("Resolve the conflicting OpenSSH rules before removing this blocked user.");
+            return Text.Remove(rule.Start,rule.Length);
+        }
+
+        internal string WithoutBlocks()
+        {
+            var result=new StringBuilder(Text);
+            foreach (var span in blocked.Values.OrderByDescending(s=>s.Start)) result.Remove(span.Start,span.Length);
+            return result.ToString();
+        }
         private const string Marker = "# SSHDesk.SingleUser";
         private static readonly Regex Key = new Regex(@"^[ \t]*(?<key>[a-zA-Z][a-zA-Z0-9]*)(?:[ \t]*=[ \t]*|[ \t]+)(?<value>[^#]*?)\s*(?:#.*)?$",
             RegexOptions.CultureInvariant);
@@ -99,12 +160,28 @@ namespace SSHDesk
         {
             Text = text;
             newline = text.Contains("\r\n") || !text.Contains("\n") ? "\r\n" : "\n";
+            try
+            {
+                text=DedicatedConfig.Mask(text);
+                Dedicated=text!=Text;
+            }
+            catch (System.IO.InvalidDataException ex) { Locked=ex.Message; }
             bool match = false;
             bool unbound = false;
             foreach (Match row in Regex.Matches(text, @"[^\r\n]*(?:\r\n|\n|\r|\z)"))
             {
                 string line = row.Value.TrimEnd('\r','\n');
-                if (line.Length == 0 || line.TrimStart().StartsWith("#")) continue;
+                if (string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith("#")) continue;
+                Match deny=Denied.Match(line);
+                if (deny.Success && !match && Input.ValidName(deny.Groups["account"].Value))
+                {
+                    string account=deny.Groups["account"].Value;
+                    if (blocked.ContainsKey(account) || account!=account.ToLowerInvariant())
+                        Locked="Modified or duplicate SSH Desk block rule. Review sshd_config.";
+                    blocked[account]=new Span(row.Index,row.Length);
+                    continue;
+                }
+                if (line.Contains(BlockTag)) Locked="Modified SSH Desk block rule. Review sshd_config.";
                 Match own = Owned.Match(line);
                 if (own.Success && !match && Input.ValidName(own.Groups["account"].Value))
                 {
@@ -157,6 +234,9 @@ namespace SSHDesk
             if (only != "" && !Input.ValidName(only)) throw new ArgumentException("Enter a valid local username.");
             if (port == Port && only == Only) return Text;
             if (Locked.Length > 0) throw new InvalidOperationException(Locked);
+            if (Dedicated && (port!=Port || only!=""))
+                throw new InvalidOperationException("Disable dedicated SSH administrators before changing the shared port or restricting sign-in to a single user.");
+            if (IsBlocked(only)) throw new InvalidOperationException("Allow SSH for this account before making it the only user.");
             string prefix = "";
             var edits = new List<Span>();
             if (port != Port)
@@ -170,7 +250,7 @@ namespace SSHDesk
                 if (AccessRules) throw new InvalidOperationException("Existing sign-in rules are in effect. SSH Desk will leave those rules in place.");
                 if (managed != null) edits.Add(new Span(managed.Start,managed.Length){ Replacement = "" });
                 if (only.Length != 0)
-                    prefix += "AllowUsers " + (only.Contains(" ") ? "\"" + only + "\"" : only) + " " + Marker + newline;
+                    prefix += "AllowUsers " + Input.RuleUser(only) + " " + Marker + newline;
             }
             var sb = new StringBuilder(Text);
             foreach (Span e in edits.OrderByDescending(x => x.Start))
@@ -187,6 +267,10 @@ namespace SSHDesk
         public int LivePort;
         public string[] Addresses = new string[0];
         public string User = "";
+        public DedicatedProfile[] Profiles=new DedicatedProfile[0];
+        public BindAddress[] Bindings=new BindAddress[0];
+        public string ProfileError="";
+        public LocalUser[] Users = new LocalUser[0];
         public LocalAdmin[] Admins = new LocalAdmin[0];
         public string AdminError = "";
         public LocalAdmin AdminFor(string name)
@@ -199,12 +283,21 @@ namespace SSHDesk
         public int LanPort;
         public SshConfig Config = new SshConfig("");
         public int Port { get { return LivePort == 0 ? Config.Port : LivePort; } }
-        public string Command(string ip)
+        internal string PlanRemoval(LocalUser selected,Status expected)
         {
-            IPAddress address;
-            if (!Running || LivePort == 0 || !Input.ValidName(User) || !IPAddress.TryParse(ip, out address)) return "";
-            string login = User.Contains(" ") ? "-l \"" + User + "\" " : User + "@";
-            return "ssh -p " + LivePort.ToString(CultureInfo.InvariantCulture) + " " + login + address;
+            Accounts.CheckStandard(selected,Users);
+            if (!Installed || ConfigError!="" || expected==null || Computer!=expected.Computer ||
+                Config.Text!=expected.Config.Text || Running!=expected.Running || LivePort!=expected.LivePort)
+                throw new InvalidOperationException("The OpenSSH settings changed. Click Refresh and try again.");
+            if (Config.IsBlocked(selected.Name) && Running && (Disabled || LivePort==0 || Problem!=""))
+                throw new InvalidOperationException("Check Windows OpenSSH before removing this account's block rule.");
+            return Config.AfterDeletion(selected.Name);
+        }
+        public string Command(string ip,string name=null)
+        {
+            if (name==null) name=User;
+            if (!Running || LivePort==0 || Config.IsExcluded(name)) return "";
+            return Input.Command(name,LivePort,ip);
         }
     }
 
@@ -214,6 +307,14 @@ namespace SSHDesk
         public int Port;
         public string User;
         public LocalAdmin Admin;
+        public LocalUser AccessUser;
+        public bool Block;
+        public void CheckAccessUser(LocalUser[] users)
+        {
+            if (AccessUser==null || AccessUser.Unavailable || !AccessUser.Matches(User) ||
+                !users.Any(u=>!u.Unavailable && u.Matches(User) && u.Sid==AccessUser.Sid && u.Admin==AccessUser.Admin))
+                throw new InvalidOperationException("This account has changed. Refresh before changing SSH access.");
+        }
         public bool Create, ChangePassword, SingleUser, Lan;
         public SecureString Old, Next, Confirmation;
         public string Edited;
@@ -232,7 +333,18 @@ namespace SSHDesk
             if (!Input.ValidName(User))
                 throw new ArgumentException("Use 1 to 20 letters, numbers, spaces, underscores, dots or hyphens. Start with a letter, number or underscore. Do not end with a space or dot.");
             if (Port < 1 || Port > 65535) throw new ArgumentException("Enter a valid TCP port.");
+            if (!Create && Before.Users.Any(u=>u.Unavailable && u.Matches(User)))
+                throw new InvalidOperationException("This Windows account is unavailable. Check its status in Windows.");
             if (Before.ConfigError != "") throw new InvalidOperationException(Before.ConfigError);
+            if (AccessUser!=null)
+            {
+                CheckAccessUser(Before.Users);
+                if (Create || ChangePassword || Admin!=null || SingleUser || Port!=Before.Config.Port ||
+                    !Before.Running || Before.LivePort!=Port || LanPort!=Before.LanPort)
+                    throw new InvalidOperationException("Only SSH access can change here. Check the OpenSSH service first.");
+                Edited=Before.Config.Access(User,Block);
+                return;
+            }
             if (Create || ChangePassword)
             {
                 if (Before.Config.PasswordRestricted)

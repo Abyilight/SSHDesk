@@ -33,13 +33,29 @@ namespace SSHDesk
             using (var b=Protected("Coffee'Sample$2026!"))
             using (var d=Protected("Coffee'Sample$2026?"))
             using (var c=Protected("short"))
+            using (var single=Protected("x"))
+            using (var empty=Protected(""))
+            using (var limit=Protected(new string('z',127)))
+            using (var tooLong=Protected(new string('z',128)))
             using (var e=Protected("              "))
             using (var f=Protected("test\n123456789ab"))
             {
                 Input.Password(a,b);
                 Assert(Input.Same(a,b),"same password");
                 Reject(()=>Input.Password(a,d),"mismatch");
-                Reject(()=>Input.Password(c,c),"short");
+                Input.Password(c,c);
+                Input.Password(single,single);
+                Input.Password(limit,limit);
+                Reject(()=>Input.Password(empty,empty),"reject empty password");
+                Reject(()=>Input.Password(tooLong,tooLong),"reject overlong password");
+                Reject(()=>Input.Password(c,single),"reject short password mismatch");
+                var shortChange=new Change {User="Joy.8",Port=22,Before=new Status(),Create=true,Next=c,Confirmation=c};
+                shortChange.Check();
+                shortChange.Create=false;
+                shortChange.ChangePassword=true;
+                shortChange.Old=c;shortChange.Next=shortChange.Confirmation=single;
+                shortChange.Check();
+                Assert(shortChange.Edited=="","short Windows credentials passed to policy without entering config");
                 Reject(()=>Input.Password(e,e),"spaces");
                 Reject(()=>Input.Password(f,f),"control character");
                 var change=new Change { User="joe", Create=true, Port=22, Next=a,Confirmation=b, Before=new Status() };

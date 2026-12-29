@@ -7,7 +7,7 @@ namespace SSHDesk
 {
     internal sealed partial class Desk
     {
-        private bool AllowDiscard() { return !dirty || Ask("Your edits have not been applied to this PC.","Discard changes?","Discard"); }
+        private bool AllowDiscard() { return !HasDraft() || Ask("Your edits have not been applied to this PC.","Discard changes?","Discard"); }
 
         private void Help()
         {
@@ -15,9 +15,11 @@ namespace SSHDesk
                 "1. Choose a reachable IP on this PC and click Copy.\n" +
                 "2. Paste the command into a terminal on the other computer. Verify the host key fingerprint the first time you connect.\n" +
                 "3. Type the Windows account password. The terminal will hide the characters.\n\n" +
-                "Windows accounts\nSSH Desk remembers the username for this PC only. A new account is a standard local Windows user. Changing its password affects Windows sign-in.\n\n" +
+                "Windows accounts\nSSH Desk remembers the username for this PC only. A new account is a standard local Windows user. Windows password policy applies. Changing its password affects Windows sign-in.\n\n" +
                 "Administrator\nUse an existing local administrator with its Windows password or SSH key. Copy check verifies session rights.\n\n" +
-                "SSH admin\nCreate a separate administrator with a dedicated SSH password and port. Keep the SSH admin panel open while connected. Disable access before leaving. Your Windows sign-in is unchanged.\n\n" +
+                "SSH admin\nSelect + SSH admin for an independent password and port. Choose a row to manage it here. Minimize to the tray to keep temporary access running. Disable it to edit or delete it. If Windows Firewall is already off on a private network, SSH Desk restricts the dedicated port to the selected subnet without adding a firewall rule.\n\n" +
+                "Delete account\nSelect a user created with SSH Desk. Sign out standard users first. Delete account removes the local Windows identity, not its profile files. Use Block SSH instead to keep the account.\n\n" +
+                "Connections\nReview active connections by account, source and time. Disconnect only ends the selected connection. Block SSH prevents new sign-ins without disabling Windows. Unverified sockets are read-only.\n\n" +
                 "Access\nThe single-account option restricts all SSH sign-ins, including key-based access. The private LAN rule only applies on private networks to this subnet. Other firewall rules remain in effect.\n\n" +
                 "Service and backups\nOpening SSH Desk starts sshd. Click Stop service to turn it off. When editing sshd_config, SSH Desk saves the original as a .bak file in %ProgramData%\\ssh.",
                 "Close",false,true).ShowDialog();
@@ -25,19 +27,22 @@ namespace SSHDesk
 
         internal async Task Reload(bool onOpen)
         {
+            string restore=SelectedKey();
             SetBusy(true,"Checking SSH");
+            await polling;
             Exception failure=null;
             try
             {
-                var s=await Task.Run(()=>server.Inspect());
+                var s=await Task.Run(()=>ReadSnapshot());
                 if (onOpen && s.Installed && !s.Disabled && !s.Running)
                 {
                     current=s;
                     SetBusy(true,"Starting SSH");
                     await Task.Run(()=>server.Start(false,false));
-                    s=await Task.Run(()=>server.Inspect());
+                    s=await Task.Run(()=>ReadSnapshot());
                 }
                 Populate(s);
+                RestoreSelection(restore);
                 if (onOpen && (!s.Installed || (s.Disabled && !s.Running))) await Power();
             }
             catch (Exception ex) { failure=ex; }
@@ -51,7 +56,7 @@ namespace SSHDesk
                 message += "\n" + error.InnerException.Message;
             try
             {
-                Status after = await Task.Run(()=>server.Inspect());
+                Status after = await Task.Run(()=>ReadSnapshot());
                 if (keepEdits && current!=null && current.Config.Text==after.Config.Text &&
                     current.LanPort==after.LanPort && current.Running==after.Running &&
                     current.LivePort==after.LivePort && current.Installed==after.Installed)
@@ -73,6 +78,11 @@ namespace SSHDesk
         {
             Status s=current;
             if (s==null || busy) return;
+            if (s.Running && entries.Exists(entry=>entry.Live))
+            {
+                Announce("Disable active SSH administrators before stopping the shared OpenSSH service.",0);
+                return;
+            }
             string source=null;
             if (!s.Installed)
             {
@@ -110,13 +120,14 @@ namespace SSHDesk
             if (s.Running && !Ask("Stopping SSH prevents new sign-ins and may interrupt active connections.","Stop SSH on this PC?","Stop service")) return;
             ClearSecrets();
             SetBusy(true,s.Running ? "Stopping SSH" : s.Installed ? "Starting SSH" : "Installing OpenSSH");
+            await polling;
             if (!s.Installed) Text("Command").Text="Windows is installing OpenSSH. This can take a few minutes.";
             Exception failure=null;
             try
             {
                 if (s.Running) await Task.Run(()=>server.Stop());
                 else await Task.Run(()=>server.Start(!s.Installed,s.Disabled,source));
-                Populate(await Task.Run(()=>server.Inspect()));
+                Populate(await Task.Run(()=>ReadSnapshot()));
             }
             catch (Exception ex) { failure=ex; }
             if (failure!=null) await Failed(failure,false);
@@ -171,12 +182,15 @@ namespace SSHDesk
                         c.Confirmation=confirm.SecurePassword;
                     }
                     c.Check();
+                    if (current.Config.IsBlocked(c.User))
+                        throw new InvalidOperationException("This user is blocked for SSH. Choose Allow SSH first.");
                 }
                 catch (Exception ex) { Announce(ex.Message,2); return; }
                 string ask=ConfirmText(c);
                 if (ask!="" && !Ask(ask,c.Admin==null ? "Apply these changes?" : "Use this administrator?","Apply and start")) return;
                 ClearSecrets();
                 SetBusy(true,"Applying changes");
+                await polling;
                 string warning="";
                 Exception failure=null;
                 try { warning=await Task.Run(()=>server.Apply(c)); }
@@ -184,7 +198,7 @@ namespace SSHDesk
                 if (failure!=null) { await Failed(failure,c.Admin==null); return; }
                 try
                 {
-                    var updated=await Task.Run(()=>server.Inspect());
+                    var updated=await Task.Run(()=>ReadSnapshot());
                     Populate(updated,c.Admin);
                     if (c.Admin!=null && (SelectedAdmin==null || SelectedAdmin.Sid!=c.Admin.Sid))
                         Announce("Cannot confirm the selected administrator. Refresh and check the account before connecting. "+warning,0);

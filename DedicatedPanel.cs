@@ -1,206 +1,213 @@
 using System;
 using System.Linq;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
-using System.Windows.Media;
-using System.Windows.Threading;
 using System.Threading.Tasks;
-using System.Security;
 
 namespace SSHDesk
 {
-    internal sealed class DedicatedPanel
+    internal sealed partial class Desk
     {
-        internal readonly Window Window;
-        private readonly Desk desk;
-        private readonly IDedicated service;
-        private readonly Func<string,bool> confirm;
-        private readonly DispatcherTimer timer=new DispatcherTimer {Interval=TimeSpan.FromSeconds(3)};
-        private readonly int native;
-        private readonly string computer;
-        private DedicatedProfile profile;
-        private bool live,changing,working,mayClose,checking,failed,recover;
-        private TextBox name,port;
-        private PasswordBox old,next,again;
-        private ComboBox addresses;
-        private string command;
-        internal T Find<T>(string key) where T:class {return (T)Window.FindName(key);}
-        private TextBlock Label(string key) {return Find<TextBlock>(key);}
-        private Button Button(string key) {return Find<Button>(key);}
-        private void Show(string key,bool visible){Find<FrameworkElement>(key).Visibility=visible?Visibility.Visible:Visibility.Collapsed;}
-        private static Brush Color(string color){return (Brush)new BrushConverter().ConvertFromString(color);}
+        private StackPanel dedicatedView;
+        private ManagedAccount chosen;
+        private bool showDedicated,changing;
+        private TextBox dedicatedName,listen;
+        private PasswordBox previous,next,again;
+        private ComboBox bindings;
+        private CheckBox autoStart;
+        internal T D<T>(string key) where T:class {return (T)dedicatedView.FindName(key);}
+        private void Visible(string key,bool visible) {D<UIElement>(key).Visibility=visible?Visibility.Visible:Visibility.Collapsed;}
 
-        internal DedicatedPanel(Desk owner,IDedicated backend,Status status,Func<string,bool> confirmation=null)
+        private void BindDedicated()
         {
-            desk=owner;service=backend;confirm=confirmation;
-            using (var stream=typeof(DedicatedPanel).Assembly.GetManifestResourceStream("Dedicated.xaml"))
-                Window=(Window)XamlReader.Load(stream);
-            Window.Resources.MergedDictionaries.Add(owner.Window.Resources);
-            if (owner.Window.IsVisible) Window.Owner=owner.Window;
-            Window.Icon=owner.Window.Icon;
-            Window.MaxHeight=Math.Max(365,SystemParameters.WorkArea.Height-20);
-            Window.MinWidth=Math.Min(SystemParameters.WorkArea.Width-12,Window.MinWidth);
-            Window.Width=Math.Min(SystemParameters.WorkArea.Width-12,Window.Width);
-            computer=status==null?Environment.MachineName:status.Computer;
-            Label("Device").Text="SSH DESK    /    "+computer;
-            native=status!=null && status.Running ? status.LivePort : 0;
-            name=Find<TextBox>("Login");port=Find<TextBox>("Listen");
-            old=Find<PasswordBox>("Old");next=Find<PasswordBox>("Next");again=Find<PasswordBox>("Again");
-            addresses=Find<ComboBox>("Address");
-            Button("Change").Click+=(o,e)=>{Clear();changing=true;Message("");Render();old.Focus();};
-            Button("Submit").Click+=async(o,e)=>await Submit();
-            Button("Delete").Click+=async(o,e)=>await Delete();
-            Button("Back").Click+=(o,e)=>{
-                if (changing) {changing=false;Clear();Message("");Render();}
-                else Window.Close();
+            using (var stream=typeof(Desk).Assembly.GetManifestResourceStream("Dedicated.xaml"))
+                dedicatedView=(StackPanel)XamlReader.Load(stream);
+            Find<ContentControl>("DedicatedHost").Content=dedicatedView;
+            dedicatedName=D<TextBox>("Login");
+            listen=D<TextBox>("Listen");
+            previous=D<PasswordBox>("PreviousSecret");
+            next=D<PasswordBox>("Next");
+            again=D<PasswordBox>("Again");
+            bindings=D<ComboBox>("Bind");
+            autoStart=D<CheckBox>("AutoStart");
+            bindings.SelectionChanged+=(o,e)=>{if (showDedicated && !busy) RenderDedicated();};
+            D<Button>("Change").Click+=(o,e)=>{ClearDedicated();changing=true;RenderDedicated();previous.Focus();};
+            D<Button>("Submit").Click+=async(o,e)=>await SubmitDedicated();
+            D<Button>("Delete").Click+=async(o,e)=>await DeleteDedicated();
+            D<Button>("Back").Click+=(o,e)=>{
+                if (changing) {changing=false;ClearDedicated();RenderDedicated();}
+                else Populate(current);
             };
-            Button("CopyCmd").Click+=(o,e)=>{
-                if (!live || !service.Active) return;
-                try { Clipboard.SetText(command); Button("CopyCmd").Content="Copied"; }
-                catch (Exception){Message("The clipboard is busy. Try again.");}
-            };
-            Window.Loaded+=async(o,e)=>await Load(null);
-            Window.Closing+=async(o,e)=>{
-                if (mayClose) return;
-                if (working||checking) {e.Cancel=true;return;}
-                if (!live) {timer.Stop();Clear();return;}
-                e.Cancel=true;
-                if (!Ask("Disable SSH admin?","Closing this panel stops dedicated SSH connections and disables "+profile.Name+". Windows OpenSSH will restart.","Disable and close")) return;
-                await Disable("");
-                if (!recover) {mayClose=true;await Window.Dispatcher.InvokeAsync((Action)(()=>Window.Close()));}
-            };
-            timer.Tick+=async(o,e)=>await Health();
         }
 
-        private bool Ask(string title,string text,string action)
+        private void ClearDedicated() {previous.Clear();next.Clear();again.Clear();}
+
+        private bool DedicatedDraft()
         {
-            if (confirm!=null) return confirm(text);
-            var dialog=desk.Prompt(title,text,action);
-            if (Window.IsVisible) dialog.Owner=Window;
-            return dialog.ShowDialog()==true;
+            if (changing || (chosen!=null && chosen.Live)) return changing;
+            if (chosen==null)
+            {
+                using (var a=next.SecurePassword)
+                using (var b=again.SecurePassword) return dedicatedName.Text.Length>0 || a.Length!=0 || b.Length!=0 || autoStart.IsChecked==true;
+            }
+            return
+                listen.Text!=chosen.Profile.Port.ToString() || autoStart.IsChecked!=chosen.Profile.Boot ||
+                (chosen.Profile.Bind!="" && bindings.SelectedItem!=null && ((BindAddress)bindings.SelectedItem).Cidr!=chosen.Profile.Bind);
         }
 
-        private void Clear(){old.Clear();next.Clear();again.Clear();}
-        private void Message(string text,bool success=false)
+        private string DedicatedCommand()
         {
-            Show("Notice",text!="");
-            Label("Message").Text=text;
-            Label("Message").Foreground=Color(success?"#115944":"#9A2637");
-            Find<Border>("Notice").Background=Color(success?"#DCF5EB":"#FFEBEC");
+            if (chosen==null || !chosen.Live || !chosen.Access.Active) return "";
+            var p=chosen.Profile;
+            return Input.Command(p.Name,p.Port,p.Bind.Split('/')[0]);
         }
-        private void Busy(bool value,string caption="")
+
+        private void ResetDedicatedView()
         {
-            working=value;
-            Find<StackPanel>("Panel").IsEnabled=!value;
-            if (value) {Message("");Label("State").Text=caption;}
-            else Render();
+            ClearDedicated();
+            chosen=null;
+            showDedicated=changing=false;
+            ShowTable(Find<RadioButton>("SessionsTab").IsChecked==true);
         }
-        private void Render()
+
+        internal void ChooseDedicated(ManagedAccount item)
         {
-            bool creating=profile==null;
-            bool blocked=native==0 && !live && !changing && !recover;
-            name.IsEnabled=creating;
-            Button("Submit").IsEnabled=!failed && !blocked;
-            Label("Heading").Text=changing?"Change SSH password":creating?"Create SSH administrator":profile.Name+"   /   SSH admin";
-            Label("State").Text=failed?"Check Windows":recover?"Check account":live?"SSH active":creating?"Not created":"Disabled";
-            Find<Border>("Pill").Background=Color(live?"#D1F4E7":"#E0E8F6");
-            Label("State").Foreground=Color(live?"#115944":"#385783");
-            Show("Connection",live);
-            Show("Inputs",!live && !changing && !recover);
-            Show("Network",!live && !changing && !recover);
-            Show("Credentials",creating || changing);
-            Show("Previous",changing);
-            Show("Activity",live);
-            Show("Delete",!creating && !changing && !live && !failed);
-            Show("Change",!creating && !changing && !live && !recover && !failed);
-            Show("Back",!live);
-            Button("Back").Content=changing?"Cancel":"Back";
-            Button("Submit").Content=recover?"Disable and clean up":live?"Disable access":changing?"Save password":creating?"Create and start":"Enable and start";
-            Button("Submit").Background=Color(live||recover?"#AC3044":"#265FE3");
-            Label("Hint").Text=recover?"An earlier session needs cleanup. Disable the dedicated account before starting again.":
-              blocked?"Start Windows OpenSSH from the main window to enable dedicated access.":
-              changing?"This changes only the dedicated SSH password. Access will stay disabled.":
-              live?"Keep this panel open. Disabling access closes dedicated connections and restarts Windows OpenSSH.":
-              "Keep this panel open during use. Starting and stopping restart Windows OpenSSH on port "+native+" and can interrupt existing sessions.";
+            ClearSecrets();
+            ClearDedicated();
+            chosen=item;
+            showDedicated=true;
+            changing=dirty=false;
+            Show("Notice",false);
+            int suggested=2222;
+            while (suggested<65535 && (current.Port==suggested || entries.Any(e=>e.Profile.Port==suggested))) ++suggested;
+            dedicatedName.Text=item==null?"":item.Profile.Name;
+            listen.Text=(item==null?suggested:item.Profile.Port).ToString();
+            autoStart.IsChecked=item!=null && item.Profile.Boot;
+            bindings.ItemsSource=current.Bindings;
+            if (item!=null && item.Profile.Bind!="")
+                bindings.SelectedItem=current.Bindings.FirstOrDefault(a=>a.Cidr==item.Profile.Bind);
+            else bindings.SelectedIndex=current.Bindings.Length==0?-1:0;
+            ShowTable(Find<RadioButton>("SessionsTab").IsChecked==true);
+            SyncSelection();
+            PaintStatus();
+            RenderDedicated();
+            if (item==null) dedicatedName.Focus();
+        }
+
+        private void RenderDedicated()
+        {
+            bool adding=chosen==null;
+            bool live=!adding && chosen.Live;
+            bool recover=!adding && !live && chosen.Profile.NeedsCleanup;
+            bool blocked=!current.Running || current.LivePort==0 || current.ConfigError!="" || current.Config.Only!="" ||
+                current.Config.AccessRules || current.Config.Locked!="" || current.Config.PasswordRestricted;
+            dedicatedName.IsEnabled=adding;
+            D<TextBlock>("Heading").Text=changing?"Change SSH password":adding?"New SSH administrator":chosen.Profile.Name+"   /   SSH admin";
+            D<TextBlock>("State").Text=recover?"Review access":live?chosen.Profile.Boot?"Starts with Windows":"SSH enabled":adding?"New account":"Disabled";
+            D<Border>("Pill").Background=Brush(live?"#D1F4E7":"#E0E8F6");
+            D<TextBlock>("State").Foreground=Brush(live?"#115944":"#385783");
+            var address=bindings.SelectedItem as BindAddress;
+            string notice="";
+            if (!changing && !recover && !live)
+            {
+                notice=address==null?"Select an available listen address.":address.Notice;
+                if (address!=null && address.Loopback && !current.Bindings.Any(b=>!b.Loopback && b.CanUse))
+                    notice="No verified private LAN is available. Only this PC can connect.";
+            }
+            else if (live && chosen.Profile.SubnetOnly)
+                notice="Windows Firewall was off at startup. SSH Desk restricts this port to "+
+                    (address==null?"the selected subnet":address.Subnet)+".";
+            D<TextBlock>("NetworkMessage").Text=notice;
+            Visible("NetworkNotice",notice!="");
+            Visible("Inputs",!live && !changing && !recover);
+            Visible("Credentials",adding || changing);
+            Visible("Previous",changing);
+            Visible("Activity",live);
+            Visible("AutoStart",!live && !changing && !recover);
+            Visible("Delete",!adding && !changing);
+            D<Button>("Delete").IsEnabled=!live && !recover;
+            D<Button>("Delete").ToolTip=live || recover?"Disable access before deleting this account.":"Remove this dedicated Windows administrator and its SSH credentials.";
+            ToolTipService.SetShowOnDisabled(D<Button>("Delete"),true);
+            Visible("Change",!adding && !changing && !live && !recover);
+            D<Button>("Back").Content=changing || adding?"Cancel":"Done";
+            var submit=D<Button>("Submit");
+            submit.IsEnabled=live || recover || changing || (!blocked && address!=null && address.CanUse);
+            submit.Content=recover?"Disable and clean up":live?"Disable access":changing?"Save password":adding?"Create and start":"Enable and start";
+            submit.Background=Brush(live||recover?"#AC3044":"#265FE3");
+            D<TextBlock>("Hint").Text=recover?"An earlier session needs cleanup. Disable this account before starting it again.":
+                changing?"This only changes the SSH password. Access stays disabled.":
+                live?chosen.Profile.Boot?"Starts with Windows. Disable to edit or delete.":"Minimize to keep running. Disable to edit or delete.":
+                blocked?"Start OpenSSH and resolve any sign-in restrictions first.":
+                "Starting restarts Windows OpenSSH and may interrupt other sessions.";
             if (live)
             {
-                Label("Command").Text=command;
-                Button("CopyCmd").Content="Copy command";
-                Label("Fingerprint").Text=service.Fingerprint;
-                Label("Log").Text=service.Last;
+                D<TextBlock>("Fingerprint").Text=chosen.Access.Fingerprint;
+                D<TextBlock>("Log").Text=chosen.Access.Last;
             }
         }
 
-        private void Populate()
+        private async Task FinishDedicated(ManagedAccount item,string message,Exception failure)
         {
-            recover=profile!=null && profile.NeedsCleanup;
-            name.Text=profile==null?"":profile.Name;
-            port.Text=(profile==null?(native==2222?2223:2222):profile.Port).ToString();
-        }
-
-        internal async Task Load(BindAddress[] options)
-        {
-            Busy(true,"Checking");
-            try
+            Status fresh=null;
+            try {fresh=await Task.Run(()=>ReadSnapshot());}
+            catch (Exception ex) {failure=new InvalidOperationException((failure==null?message:failure.Message)+" Refresh failed: "+ex.Message);}
+            if (fresh!=null) Populate(fresh);
+            else {SetBusy(false,"");PaintDirectory();}
+            if (item!=null)
             {
-                addresses.ItemsSource=options??await Task.Run(()=>BindAddress.Options());
-                addresses.SelectedIndex=0;
-                profile=await Task.Run(()=>service.Read());
-                Populate();
+                var entry=entries.FirstOrDefault(x=>x.Profile.Id==item.Profile.Id);
+                if (entry!=null) ChooseDedicated(entry);
+                else if (failure!=null && item.Profile.Sid==null)
+                {
+                    ChooseDedicated(null);
+                    dedicatedName.Text=item.Profile.Name;
+                    listen.Text=item.Profile.Port.ToString();
+                    bindings.SelectedItem=current.Bindings.FirstOrDefault(a=>a.Cidr==item.Profile.Bind);
+                }
             }
-            catch (Exception e){failed=true;Message(e.Message);}
-            finally {Busy(false);}
+            if (failure==null) Announce(message,1);
+            await PollNow();
+            if (failure!=null) Announce(failure.Message,2);
         }
 
-        internal async Task Health()
+        internal async Task DeleteDedicated()
         {
-            if (working||!live||checking) return;
-            checking=true;
-            Exception issue=null;
-            try {await Task.Run(()=>service.Check(profile));Label("Log").Text=service.Last;}
-            catch (Exception e){issue=e;}
-            finally {checking=false;}
-            if (issue!=null) await Disable(issue.Message);
+            var item=chosen;
+            if (busy || item==null || item.Live || changing || item.Profile.NeedsCleanup) return;
+            if (!ConfirmRemoval(item.Profile.Name,"Permanently remove the dedicated local administrator "+item.Profile.Name+
+                " and its SSH credentials from this PC. Windows may retain its profile files. No other account will be deleted.")) return;
+            SetBusy(true,"Deleting account");
+            await polling;
+            Exception failure=null;
+            try {await Task.Run(()=>item.Access.Delete(item.Profile)); entries.Remove(item);}
+            catch (Exception ex) {failure=ex;}
+            await FinishDedicated(failure==null?null:item,"Dedicated account deleted.",failure);
         }
 
-        private async Task Disable(string reason)
+        internal async Task SubmitDedicated()
         {
-            timer.Stop();Busy(true,"Disabling");
-            live=false;command=null;
-            try
+            if (busy || !showDedicated) return;
+            var item=chosen;
+            bool create=item==null;
+            if (!create && (item.Live || item.Profile.NeedsCleanup))
             {
-                await Task.Run(()=>service.Stop(profile));
-                recover=false;
-                Message(reason==""?"Account disabled. The dedicated port is closed.":reason+" Access disabled.",reason=="");
-            }
-            catch (Exception e){recover=true;Message(reason+" "+e.Message);}
-            finally {Busy(false);}
-        }
-
-        internal async Task Delete()
-        {
-            if (working||checking||profile==null||live||changing||failed) return;
-            if (!Ask("Delete "+profile.Name+"?","Permanently remove this dedicated local administrator and its SSH credentials from this PC. Windows may retain its profile files. No other account will be deleted.","Delete account")) return;
-            Busy(true,"Deleting");
-            try {await Task.Run(()=>service.Delete(profile));profile=null;Clear();Populate();Message("Dedicated account deleted.",true);}
-            catch (Exception e){recover=true;Message(e.Message);}
-            finally {Busy(false);}
-        }
-
-        internal async Task Submit()
-        {
-            if (working||checking||failed) return;
-            Message("");
-            if (live||recover)
-            {
-                if (Ask("Disable SSH admin?","Disable "+profile.Name+" and stop dedicated access. Restoring the SSH configuration may interrupt active sessions.","Disable access")) await Disable("");
+                if (!Ask("Disable "+item.Profile.Name+" and stop its connections? "+
+                    (item.Profile.Boot?"This removes its Windows startup service. ":"")+
+                    "Windows OpenSSH will restart and may interrupt other connections.","Disable SSH admin?","Disable access")) return;
+                SetBusy(true,"Disabling access");
+                await polling;
+                Exception error=null;
+                try {await Task.Run(()=>item.Access.Stop(item.Profile)); item.Profile.NeedsCleanup=false;}
+                catch (Exception ex) {error=ex;item.Profile.NeedsCleanup=true;}
+                item.Live=false;
+                await FinishDedicated(item,item.Profile.Name+" disabled. Its dedicated port is closed.",error);
                 return;
             }
-            var address=addresses.SelectedItem as BindAddress;
-            bool create=profile==null;
-            using (var current=old.SecurePassword)
+            var address=bindings.SelectedItem as BindAddress;
+            string message="";
+            Exception failure=null;
+            using (var oldPassword=previous.SecurePassword)
             using (var password=next.SecurePassword)
             using (var confirmation=again.SecurePassword)
             {
@@ -209,46 +216,52 @@ namespace SSHDesk
                     if (changing)
                     {
                         Input.Password(password,confirmation);
-                        if (current.Length==0) throw new ArgumentException("Enter the current SSH password.");
-                        if (Input.Same(password,current)) throw new ArgumentException("Choose a different SSH password.");
-                        Clear();Busy(true,"Saving");
-                        await Task.Run(()=>service.ChangePassword(profile,current,password));
-                        changing=false;
-                        Message("SSH password updated. The account is still disabled.",true);
-                        return;
+                        if (oldPassword.Length==0) throw new ArgumentException("Enter the current SSH password.");
+                        if (Input.Same(password,oldPassword)) throw new ArgumentException("Choose a different SSH password.");
+                        ClearDedicated();
+                        SetBusy(true,"Saving password");
+                        await polling;
+                        await Task.Run(()=>item.Access.ChangePassword(item.Profile,oldPassword,password));
+                        message="SSH password updated. The account is still disabled.";
                     }
-                    if (native==0) throw new InvalidOperationException("Start Windows OpenSSH first.");
-                    string username=create?name.Text.Trim():profile.Name;
-                    if (!DedicatedProfile.ValidName(username)) throw new ArgumentException("Choose an unused name. Start with a lowercase letter and use up to 20 lowercase letters, digits, underscores or hyphens.");
-                    int n=Input.Port(port.Text);
-                    if (native==n) throw new ArgumentException("Choose a different port from Windows OpenSSH.");
-                    if (address==null) throw new ArgumentException("Select a local address.");
-                    if (create) Input.Password(password,confirmation);
-                    string scope=address.Loopback?"Only this PC can connect.":"Add a temporary private LAN firewall rule for this subnet.";
-                    string prompt=(create?"Create a new member of the local Administrators group":"Enable the dedicated administrator")+" named "+username+" on "+computer+". Anyone with this SSH password can control the PC and change its security settings.\n\n"+
-                        "Block desktop, Remote Desktop, batch and service logons. Restart Windows OpenSSH and verify administrator rights over loopback. Listen on "+address.Address+" port "+n+". "+scope+"\n\n"+
-                        "Closing this panel disables this account. Other Windows passwords stay unchanged.";
-                    if (!Ask(create?"Create an SSH administrator?":"Enable SSH administrator?",prompt,create?"Create and start":"Enable and start")) {Clear();return;}
-                    Clear();Busy(true,"Verifying");
-                    var choice=profile??new DedicatedProfile{Name=username};
-                    choice.Port=n;
-                    await Task.Run(()=>service.Start(choice,address,create?password:null));
-                    profile=choice;live=true;
-                    command="ssh -p "+n+" "+username+"@"+address.Address;
-                    timer.Start();
-                    Message("SSH sign-in verified locally. This session has administrator rights.",true);
-                }
-                catch (Exception e)
-                {
-                    Message(e.Message);
-                    if (working)
+                    else
                     {
-                        try {profile=service.Read();Populate();}
-                        catch (Exception failure){failed=true;Message(e.Message+"\n"+failure.Message);}
+                        string name=create?dedicatedName.Text.Trim():item.Profile.Name;
+                        if (!DedicatedProfile.ValidName(name)) throw new ArgumentException(DedicatedProfile.NameHint);
+                        int n=Input.Port(listen.Text);
+                        if (current.LivePort==0 || !current.Running) throw new InvalidOperationException("Start Windows OpenSSH first.");
+                        if (current.Port==n || entries.Any(e=>e!=item && e.Live && e.Profile.Port==n))
+                            throw new ArgumentException("Choose a free port different from every active SSH port.");
+                        if (create && (entries.Any(e=>string.Equals(e.Profile.Name,name,StringComparison.OrdinalIgnoreCase)) || current.Users.Any(u=>u.Matches(name))))
+                            throw new ArgumentException("This account already exists. Choose its row to manage it.");
+                        if (address==null) throw new ArgumentException("Select an address available on this PC.");
+                        if (create) Input.Password(password,confirmation);
+                        bool boot=autoStart.IsChecked==true;
+                        string scope=address.Scope;
+                        string prompt=(create?"Create a new member of the local Administrators group":"Enable the dedicated administrator")+" named "+name+" on "+current.Computer+". Anyone with this SSH password can control this PC.\n\n"+
+                            "Block desktop, Remote Desktop, batch and service logons. Restart Windows OpenSSH (other sessions may be interrupted). Verify administrator rights over loopback. Listen on "+address.Address+" port "+n+". "+scope+"\n\n"+
+                            (boot?"Install an automatic Windows service for this account. It stays online after exit and starts OpenSSH at boot. It requires the same address and firewall mode at startup. Disable access to remove it.":"Minimize to keep this account running. Exiting SSH Desk disables it.");
+                        if (!Ask(prompt,create?"Create an SSH administrator?":"Enable SSH administrator?",create?"Create and start":"Enable and start")) {ClearDedicated();return;}
+                        ClearDedicated();
+                        SetBusy(true,"Verifying access");
+                        await polling;
+                        var profile=create?new DedicatedProfile{Name=name}:item.Profile.Copy();
+                        profile.Port=n;
+                        profile.Bind=address.Cidr;
+                        profile.Boot=boot;
+                        profile.SubnetOnly=address.SubnetOnly;
+                        if (create) item=new ManagedAccount{Access=MakeAccess(),Profile=profile};
+                        await Task.Run(()=>item.Access.Start(profile,address,create?password:null));
+                        item.Profile=profile;
+                        item.Live=true;
+                        if (create) entries.Add(item);
+                        message="SSH access verified for "+name+". Check the fingerprint before connecting.";
                     }
                 }
-                finally {if (working) Busy(false);}
+                catch (Exception ex) {failure=ex;}
             }
+            if (!busy) {Announce(failure.Message,2);return;}
+            await FinishDedicated(item,message,failure);
         }
     }
 }

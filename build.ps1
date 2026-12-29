@@ -16,9 +16,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Icon compiler failed.' }
     & $iconMaker $icon
     if ($LASTEXITCODE -ne 0) { throw 'Icon creation failed.' }
-    $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter '*.cs' | Where-Object { $_.Name -notin 'Tests.cs','Checks.cs','DedicatedTests.cs','HostedCheck.cs','DrawIcon.cs' } | Select-Object -ExpandProperty FullName)
-    $app = @('/r:System.Xaml.dll','/r:System.Security.dll','/r:WindowsBase.dll','/r:PresentationCore.dll','/r:PresentationFramework.dll',
-      '/r:System.ServiceProcess.dll','/r:Microsoft.CSharp.dll', '/r:System.Xml.dll','/r:System.Windows.Forms.dll',
+    $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter '*.cs' | Where-Object { $_.Name -notin 'Tests.cs','Checks.cs','DedicatedTests.cs','ManagerTests.cs','HostedCheck.cs','DrawIcon.cs' } | Select-Object -ExpandProperty FullName)
+    $app = @('/r:System.Drawing.dll','/r:System.Xaml.dll','/r:System.Security.dll','/r:WindowsBase.dll','/r:PresentationCore.dll','/r:PresentationFramework.dll',
+      '/r:System.ServiceProcess.dll','/r:System.Management.dll','/r:Microsoft.CSharp.dll', '/r:System.Xml.dll','/r:System.Windows.Forms.dll',
       "/win32icon:$icon", "/resource:$icon,App.ico", '/resource:Main.xaml,Main.xaml', '/resource:Prompt.xaml,Prompt.xaml')
     $app += '/resource:Dedicated.xaml,Dedicated.xaml'
     $go = (Get-Command 'go.exe' -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -70,7 +70,7 @@ try {
     Write-Output $exe
     if ($Test) {
         $runner = Join-Path $Destination 'Tests.exe'
-        & $compiler @base @app /target:exe /main:SSHDesk.Tests "/out:$runner" @sources "$testDir\Tests.cs" "$testDir\Checks.cs" "$testDir\DedicatedTests.cs"
+        & $compiler @base @app /target:exe /main:SSHDesk.Tests "/out:$runner" @sources "$testDir\Tests.cs" "$testDir\Checks.cs" "$testDir\DedicatedTests.cs" "$testDir\ManagerTests.cs"
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
         & $runner $Destination
         if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }

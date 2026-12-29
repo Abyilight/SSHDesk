@@ -52,6 +52,16 @@ namespace SSHDesk
                 Server.LivePort=Server.Config.Port;
             }
             public void Stop() { Stops++; Server.Running=false; Server.LivePort=0; }
+            public int Deletes;
+            public string DeleteStandard(LocalUser selected,Status expected)
+            {
+                string after=Server.PlanRemoval(selected,expected);
+                Server.Config=new SshConfig(after);
+                Server.Users=Server.Users.Where(u=>u.Sid!=selected.Sid).ToArray();
+                if (selected.Matches(Server.User)) Server.User="";
+                ++Deletes;
+                return "";
+            }
             public string Apply(Change c)
             {
                 c.Check();
@@ -62,7 +72,9 @@ namespace SSHDesk
                 }
                 LastAdminSid=c.Admin==null ? null : c.Admin.Sid;
                 ++Changes;
-                Server=new Status { Computer=Server.Computer, Installed=true, User=c.User, Running=true, LivePort=c.Port, Config=new SshConfig(c.Edited),
+                if (c.Create) Server.Users=Server.Users.Concat(new[]{new LocalUser(c.User,SidSample+"45",false,Guid.NewGuid().ToString("N"))}).ToArray();
+                Server=new Status { Computer=Server.Computer, Installed=true, User=c.AccessUser==null?c.User:Server.User, Running=true, LivePort=c.Port, Config=new SshConfig(c.Edited),
+                    Users=Server.Users,Profiles=Server.Profiles,Bindings=Server.Bindings,
                     Addresses=Server.Addresses, LanPort=c.LanPort, Admins=Server.Admins };
                 return "";
             }
@@ -277,7 +289,7 @@ namespace SSHDesk
             ui.Find<PasswordBox>("Confirm").Password="demo-password";
             ui.Find<CheckBox>("Single").IsChecked=true;
             ui.Find<CheckBox>("Lan").IsChecked=true;
-            Assert(ui.Find<TextBlock>("Command").Text=="ssh -p 22 kai@192.168.1.27","pending command unchanged");
+            Assert(!ui.Find<Button>("Copy").IsEnabled,"no stale command for another account");
             Assert(ui.Find<Grid>("Secrets").Visibility==Visibility.Visible,"create fields");
             Render(ui,"create",780);
             ui.Find<RadioButton>("Existing").IsChecked=true;
@@ -325,8 +337,13 @@ namespace SSHDesk
             // Read-only integration. No service actions or sign-in requests.
             try
             {
+                var available=BindAddress.Options();
+                Console.WriteLine("Private network: firewall rules={0} subnet-only={1} local={2} unavailable={3}",
+                    available.Count(a=>a.RequiresRule),available.Count(a=>a.SubnetOnly),available.Count(a=>a.Loopback),available.Count(a=>!a.CanUse));
                 var s=new WindowsServer().Inspect();
                 Console.WriteLine("Eligible local administrators: "+s.Admins.Length+" "+s.AdminError);
+                Console.WriteLine("Eligible local users: "+s.Users.Length);
+                if (s.Running) Console.WriteLine("Native sockets: "+Listeners.NativeSessions(new SshSession[0]).Count);
                 Console.WriteLine("Installed={0} Running={1} ConfigPort={2} LivePort={3} TargetCount={4} LANRulePort={5}",
                     s.Installed,s.Running,s.Config.Port,s.LivePort,s.Addresses.Length,s.LanPort);
                 Console.WriteLine("Status: "+s.Problem+" "+s.ConfigError+" "+s.Config.Locked+" "+s.RuleError);
@@ -346,6 +363,9 @@ namespace SSHDesk
                 Startup();
                 AdministratorFlow();
                 DedicatedTests();
+                NetworkTests();
+                ManagerTests();
+                RemovalTests();
                 Validation();
                 Portable();
                 Policy();

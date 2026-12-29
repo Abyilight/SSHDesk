@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
+using System.Net;
 using System.Security;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -17,6 +19,22 @@ namespace SSHDesk
         internal readonly string Executable;
         public string Fingerprint {get;private set;}
         private readonly object sync=new object();
+        private readonly Dictionary<string,SshSession> connections=new Dictionary<string,SshSession>();
+        private DedicatedProfile account;
+        public SshSession[] Sessions { get {lock(sync) return connections.Values.ToArray();} }
+
+        internal void Disconnect(SshSession session)
+        {
+            lock(sync)
+            {
+                SshSession found;
+                if (!connections.TryGetValue(session.WorkerId,out found) || found!=session)
+                    throw new InvalidOperationException("This connection has already ended.");
+                Line("DROP "+session.WorkerId);
+                input.Flush();
+            }
+        }
+
         private string last="Waiting for a connection";
         public string Last {get{lock(sync) return last;}}
         public bool Running {get{return !process.HasExited;}}
@@ -43,14 +61,13 @@ namespace SSHDesk
         {
             if (string.IsNullOrEmpty(value) || value.Contains("\r") || value.Contains("\n"))
                 throw new ArgumentException("Invalid SSH component input.");
-            byte[] bytes=Encoding.ASCII.GetBytes(value+"\n");
+            byte[] bytes=new UTF8Encoding(false,true).GetBytes(value+"\n");
             input.Write(bytes,0,bytes.Length);
         }
 
         private void Password(SecureString secret)
         {
-            if (secret==null || secret.Length<12 || secret.Length>127)
-                throw new ArgumentException("Enter an SSH password of 12 to 127 characters.");
+            Input.PasswordLength(secret);
             var chars=new char[secret.Length];
             byte[] bytes=null;
             IntPtr ptr=Marshal.SecureStringToGlobalAllocUnicode(secret);
@@ -104,6 +121,7 @@ namespace SSHDesk
         public string Prepare(DedicatedProfile profile,BindAddress address,int nativePort,string publicHostKey)
         {
             profile.Validate();
+            account=profile;
             Line("prepare"); Line(profile.Name); Line(profile.Sid); Line(address.Cidr);
             Line(profile.Port.ToString()); Line(nativePort.ToString());
             Line(Convert.ToBase64String(profile.Verifier));
@@ -121,7 +139,7 @@ namespace SSHDesk
         {
             Line("activate");
             Response("READY",135);
-            // Keep only the most recent result in memory. No session contents are logged.
+            // Session metadata only; the terminal stream never reaches the UI.
             Task.Run(async delegate {
                 try
                 {
@@ -129,12 +147,27 @@ namespace SSHDesk
                     while ((message=await process.StandardOutput.ReadLineAsync())!=null)
                     {
                         string[] parts=message.Split(' ');
-                        if (parts.Length!=2 || !Regex.IsMatch(parts[1],@"\A[0-9.]{7,15}\z")) continue;
-                        string action=parts[0]=="OPEN"?"Connected":parts[0]=="CLOSED"?"Disconnected":parts[0]=="DENIED"?"Sign-in refused":"Local SSH error";
-                        lock(sync) last=DateTime.Now.ToString("HH:mm:ss")+"   "+action+"   "+parts[1];
+                        IPAddress remote;
+                        if (parts.Length<2 || !IPAddress.TryParse(parts[1],out remote)) continue;
+                        lock(sync)
+                        {
+                            if (parts[0]=="OPEN" && parts.Length==5 && Regex.IsMatch(parts[2],@"\A[0-9]{1,20}\z"))
+                            {
+                                connections[parts[2]]=new SshSession {
+                                    User=account.Name, Remote=new IPEndPoint(remote,Input.Port(parts[3])),
+                                    Local=new IPEndPoint(IPAddress.Parse(account.Bind.Split('/')[0]),account.Port),
+                                    Started=DateTime.UtcNow, ProfileId=account.Id, WorkerId=parts[2], BackendPort=Input.Port(parts[4])
+                                };
+                            }
+                            else if (parts[0]=="CLOSED" && parts.Length==3) connections.Remove(parts[2]);
+                            string action=parts[0]=="OPEN"?"Connected":parts[0]=="CLOSED"?"Disconnected":parts[0]=="DENIED"?"Sign-in refused":"Local SSH error";
+                            last=DateTime.Now.ToString("HH:mm:ss")+"   "+action+"   "+remote;
+                        }
                     }
                 }
-                catch (Exception) { }
+                catch (IOException) { }
+                catch (ObjectDisposedException) { }
+                finally {lock(sync) connections.Clear();}
             });
         }
 

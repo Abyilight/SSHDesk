@@ -15,8 +15,8 @@ using System.Windows.Shapes;
 [assembly: AssemblyTitle("SSH Desk")]
 [assembly: AssemblyDescription("Windows OpenSSH server manager")]
 [assembly: AssemblyProduct("SSH Desk")]
-[assembly: AssemblyVersion("1.4.0.0")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.2.0")]
+[assembly: AssemblyFileVersion("1.5.2.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
 
@@ -25,8 +25,15 @@ namespace SSHDesk
     internal static class Program
     {
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
+            if (args.Length!=0)
+            {
+                if (args.Length==2 && (args[0]=="--service" || args[0]==StartupLink.SubnetSwitch) && !Environment.UserInteractive &&
+                    WindowsIdentity.GetCurrent().IsSystem && System.Text.RegularExpressions.Regex.IsMatch(args[1],@"\A[a-f0-9]{32}\z"))
+                    System.ServiceProcess.ServiceBase.Run(new StartupHost(args[1],args[0]==StartupLink.SubnetSwitch));
+                return;
+            }
             try
             {
                 var english = new System.Globalization.CultureInfo("en-US");
@@ -40,7 +47,7 @@ namespace SSHDesk
                 bool created;
                 using (var single = new Mutex(true,@"Global\SSHDesk.7C139747-1623-455F-B14E-8F289B543AAC",out created))
                 {
-                    if (!created) { MessageBox.Show("SSH Desk is already running. Switch to its open window.","SSH Desk"); return; }
+                    if (!created) { MessageBox.Show("SSH Desk is already running. Open its window or double-click the SSH Desk icon in the system tray.","SSH Desk"); return; }
                     var app = new Application();
                     var window = new Desk(new WindowsServer());
                     app.Run(window.Window);
@@ -112,6 +119,8 @@ namespace SSHDesk
             admin = Find<RadioButton>("Admin");
             adminList = Find<ComboBox>("AdminList");
             Button("CopyCheck").ToolTip=LocalAdmin.CheckCommand;
+            BindDirectory();
+            BindDedicated();
             Bind();
             SetBusy(true,"Checking SSH");
         }
@@ -135,19 +144,16 @@ namespace SSHDesk
         }
         private void Bind()
         {
-            Window.Loaded += async (o,e) => await Reload(true);
+            Window.Loaded += async (o,e) => { await Reload(true); await PollNow(); monitor.Start(); };
             Window.SizeChanged += (o,e) => {
                 Rect bounds=SystemParameters.WorkArea;
                 if (Window.IsLoaded && Window.WindowState==WindowState.Normal &&
                     bounds.Contains(Window.Left,Window.Top) && Window.Top+e.NewSize.Height>bounds.Bottom)
                     Window.Top=Math.Max(bounds.Top,bounds.Bottom-e.NewSize.Height-5);
             };
-            Window.Closing += (o,e) => {
-                if (busy) { e.Cancel = true; return; }
-                if (dirty && !Ask("Your edits have not been applied. Closing this window leaves the service in its current state.","Close SSH Desk?","Discard and close")) { e.Cancel=true; return; }
-                ClearSecrets();
-                copyTimer.Stop();
-            };
+            Window.Closing += OnExit;
+            Window.Closed += (o,e)=>DisposeTray();
+            Window.StateChanged += (o,e)=>{ if (Window.WindowState==WindowState.Minimized) MinimizeToTray(); };
             copyTimer.Tick += (o,e) => { copyTimer.Stop(); Text("CopyLabel").Text="Copy"; Button("CopyCheck").Content="Copy check"; };
             Button("CopyCheck").Click += (o,e) => {
                 try
@@ -168,19 +174,12 @@ namespace SSHDesk
             Button("CopyError").Click += (o,e) => {
                 try
                 {
-                    Clipboard.SetText("SSH Desk 1.4.0 | Windows "+Environment.OSVersion.Version+" | "+Tools.NativePackage()+"\r\n"+Text("NoticeText").Text);
+                    Clipboard.SetText("SSH Desk 1.5.2 | Windows "+Environment.OSVersion.Version+" | "+Tools.NativePackage()+"\r\n"+Text("NoticeText").Text);
                     Button("CopyError").Content="Copied";
                 }
                 catch (Exception) { Button("CopyError").Content="Try again"; }
             };
             Button("Help").Click += (o,e) => Help();
-            Button("Dedicated").Click += async (o,e) => {
-                if (busy || !AllowDiscard()) return;
-                ClearSecrets();
-                var panel = new DedicatedPanel(this,new DedicatedAccess(),current);
-                panel.Window.ShowDialog();
-                await Reload(false);
-            };
             Button("Reset").Click += (o,e) => { if (current!=null) Populate(current); };
             Button("Apply").Click += async (o,e) => await Apply();
             Button("ChangeSecret").Click += (o,e) => {
@@ -227,7 +226,7 @@ namespace SSHDesk
             Button("ChangeSecret").Content = editingPassword ? "Cancel password change" : "Change password";
             Show("Secrets",!privileged && (add || editingPassword));
             Show("OldColumn",!add);
-            string hint=add ? "Creates a standard local Windows account on this PC." :
+            string hint=add ? "Creates a standard local account. Windows password policy applies." :
                 editingPassword ? "This also changes the password you use to sign in to Windows." :
                 current!=null && current.AdminFor(user.Text.Trim())!=null ? "Local administrator. Use the Administrator tab to verify session rights." :
                 "Sign in with the local Windows password. A PIN will not work.";
@@ -237,10 +236,11 @@ namespace SSHDesk
                     unavailable ? "No eligible local administrator found. Check local accounts in Windows, then click Refresh." :
                     SelectedAdmin==null ? "Select an enabled member of this PC's Administrators group." :
                     current.Config.PasswordRestricted ? "SSH policy may require a key for this administrator. Existing sign-in rules still apply." :
-                    "Use its Windows password or SSH key. For a blank Windows password, choose SSH admin above.";
+                    "Use its Windows password or SSH key. For a separate password, add an SSH admin.";
             Text("AccountHint").Foreground=Brush(unavailable ? "#965105" : "#586C87");
             Text("AccountHint").Text=hint;
             adminList.IsEnabled=!unavailable;
+            SetAccessButton();
         }
 
         private void ClearSecrets() { old.Clear(); secret.Clear(); confirm.Clear(); }
@@ -253,9 +253,13 @@ namespace SSHDesk
             dirty = create.IsChecked == true || editingPassword || (privileged ? pendingAdmin : user.Text != current.User) ||
                 port.Text != current.Config.Port.ToString() || single.IsChecked != (current.Config.Only != "") ||
                 lan.IsChecked != (current.LanPort>0);
+            if (showDedicated) {dirty=false; if (!busy) PaintStatus(); return;}
             if (!busy)
             {
-                Button("Apply").IsEnabled=Find<StackPanel>("Editor").IsEnabled && (!privileged || SelectedAdmin!=null);
+                SyncSelection();
+                var choice=NativeChoice();
+                Button("Apply").IsEnabled=Find<StackPanel>("Editor").IsEnabled && (!privileged || SelectedAdmin!=null) &&
+                    (choice==null || !choice.Unavailable);
                 PaintStatus();
             }
             Show("Reset",dirty);

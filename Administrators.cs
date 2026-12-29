@@ -19,6 +19,17 @@ namespace SSHDesk
             "powershell.exe -NoLogo -NoProfile -Command \"([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)\"";
     }
 
+    internal sealed class LocalUser
+    {
+        public readonly string Name, Sid;
+        public readonly bool Admin, Unavailable;
+        public readonly string Creation;
+        public bool CanDelete {get{return !Admin && Creation!=null && Input.ValidName(Name) && Accounts.StandardSid(Sid);}}
+        public LocalUser(string name,string sid,bool admin,string creation=null,bool unavailable=false)
+        { Name=name; Sid=sid; Admin=admin; Creation=creation; Unavailable=unavailable; }
+        public bool Matches(string name) { return string.Equals(Name,name,StringComparison.OrdinalIgnoreCase); }
+    }
+
     internal static partial class Accounts
     {
         [DllImport("netapi32.dll",CharSet=CharSet.Unicode)]
@@ -73,10 +84,28 @@ namespace SSHDesk
         // group. This excludes domain principals and works even if a local account was renamed.
         public static LocalAdmin[] Administrators()
         {
+            return Users().Where(u=>u.Admin).Select(u=>new LocalAdmin(u.Name,u.Sid)).ToArray();
+        }
+
+        private static LocalUser DescribeUser(string name,User23 info,ISet<string> members)
+        {
+            string comment=Marshal.PtrToStringUni(info.Comment)??"";
+            if (!Input.ValidName(name) || comment.StartsWith(ManagedPrefix,StringComparison.Ordinal) ||
+                (info.Flags & 0x0200)==0) return null;
+            string sid=new SecurityIdentifier(info.Sid).Value;
+            bool unavailable=(info.Flags & (0x2|0x10|0x800000))!=0;
+            string creation=members.Contains(sid) ? null : ReadCreationId(name,sid,comment);
+            // A locked or disabled managed user is shown for removal only.
+            if (unavailable && creation==null) return null;
+            return new LocalUser(name,sid,EligibleAdministrator(name,sid,info.Flags,members),creation,unavailable);
+        }
+
+        public static LocalUser[] Users()
+        {
             if (IsDomainController())
                 throw new InvalidOperationException("Local administrator sign-in is unavailable on a domain controller.");
             var members=AdministratorSids();
-            var admins=new List<LocalAdmin>();
+            var users=new List<LocalUser>();
             uint resume=0;
             int code;
             do
@@ -99,17 +128,15 @@ namespace SSHDesk
                             if (status==2221) continue; // Account deleted during enumeration.
                             CheckCode(status);
                             var user=(User23)Marshal.PtrToStructure(details,typeof(User23));
-                            string sid=new SecurityIdentifier(user.Sid).Value;
-                            if (!(Marshal.PtrToStringUni(user.Comment)??"").StartsWith(ManagedPrefix,StringComparison.Ordinal) &&
-                                EligibleAdministrator(name,sid,user.Flags,members))
-                                admins.Add(new LocalAdmin(name,sid));
+                            var local=DescribeUser(name,user,members);
+                            if (local!=null) users.Add(local);
                         }
                         finally { if (details!=IntPtr.Zero) NetApiBufferFree(details); }
                     }
                 }
                 finally { if (data!=IntPtr.Zero) NetApiBufferFree(data); }
             } while (code==234);
-            return admins.OrderBy(a=>a.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+            return users.OrderBy(a=>a.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
         }
     }
 }
