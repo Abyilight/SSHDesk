@@ -326,7 +326,9 @@ func bridge(local *ssh.Client, incoming ssh.NewChannel) {
 }
 
 func run(in *bufio.Reader) error {
-	op := line(in)
+	// .NET Framework may initialize a redirected stdin StreamWriter with
+	// a UTF-8 preamble even if all later writes use the underlying stream.
+	op := strings.TrimPrefix(line(in), "\ufeff")
 	switch op {
 	case "enroll":
 		return enroll(in, nil)
@@ -338,7 +340,7 @@ func run(in *bufio.Reader) error {
 		return enroll(in, old)
 	case "prepare":
 	default:
-		return invalid
+		return errors.New("Missing SSH component operation. Check standard input encoding.")
 	}
 	s, address, id, e := parseEndpoint(in)
 	if e != nil {
