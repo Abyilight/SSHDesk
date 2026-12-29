@@ -297,7 +297,7 @@ func (s *endpoint) serve(c net.Conn) {
 	if !s.network.Contains(ip) {
 		return
 	}
-	cfg := &ssh.ServerConfig{Config: algorithms(), MaxAuthTries: 3, ServerVersion: "SSH-2.0-SSHDesk_1.5.2",
+	cfg := &ssh.ServerConfig{Config: algorithms(), MaxAuthTries: 3, ServerVersion: "SSH-2.0-SSHDesk_1.5.3",
 		PasswordCallback: func(meta ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
 			if !s.login(ip.String(), meta.User(), p) {
 				fmt.Println("DENIED", ip)

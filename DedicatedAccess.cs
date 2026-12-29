@@ -126,6 +126,7 @@ namespace SSHDesk
             }
             if (rule!=null && ((string)rule.Description!="SSH Desk / "+profile.Id ||
                 (!string.Equals((string)rule.ApplicationName,exe,StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals((string)rule.ApplicationName,DedicatedFiles.WorkerPath("1.5.2"),StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals((string)rule.ApplicationName,DedicatedFiles.WorkerPath("1.5.1"),StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals((string)rule.ApplicationName,DedicatedFiles.WorkerPath("1.5.0"),StringComparison.OrdinalIgnoreCase) &&
                     !(profile.Legacy && string.Equals((string)rule.ApplicationName,DedicatedFiles.WorkerPath("1.4.0"),StringComparison.OrdinalIgnoreCase)))))

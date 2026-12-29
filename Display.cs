@@ -50,17 +50,23 @@ namespace SSHDesk
             else Edited();
         }
 
-        internal void Populate(Status s, LocalAdmin appliedAdmin=null)
+        internal void Populate(Status s, LocalAdmin appliedAdmin=null, bool preserveStart=false)
         {
             var previous=appliedAdmin ?? (admin.IsChecked==true ? confirmedAdmin : null);
             var selection=SelectedAdmin;
             bool samePc=current!=null && s.Computer==current.Computer;
+            var draft=chosen==null ? null : chosen.Profile;
             current = s;
-            ResetDedicatedView();
             MergeAccounts(s);
+            // Keep the password boxes in place. Never restore a draft onto a
+            // different computer or a replaced, removed or now-active account.
+            bool keepStart=preserveStart && s.Computer==editorComputer && EditingStart && (chosen==null ||
+                (entries.Contains(chosen) && chosen.Profile.Sid==draft.Sid && chosen.Profile.Name==draft.Name));
+            if (!keepStart) ResetDedicatedView();
             Text("Computer").Text=s.Computer;
             Text("Computer").ToolTip="This computer  ·  "+s.Computer;
             filling = true;
+            if (keepStart) SetListenChoices(bindings.SelectedItem as BindAddress ?? missingBinding);
             ClearSecrets();
             editingPassword = false;
             newName="";
@@ -91,6 +97,7 @@ namespace SSHDesk
             UpdateMode();
             SetBusy(false,"");
             PaintDirectory();
+            if (keepStart) {RenderDedicated();return;}
             string issue = new[]{ s.Problem, !s.Installed ? "Choose Install and start. If Windows Update fails, select Bundled offline installer or local feature media." : "",
                 s.Disabled ? "sshd is disabled. Starting it requires switching the service to Manual." : "",
                 s.ConfigError, s.Config.Locked, s.RuleError, s.Config.PasswordRestricted ? "SSH policy restricts password sign-in on this PC. Review the authentication settings." : "",

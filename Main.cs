@@ -15,8 +15,8 @@ using System.Windows.Shapes;
 [assembly: AssemblyTitle("SSH Desk")]
 [assembly: AssemblyDescription("Windows OpenSSH server manager")]
 [assembly: AssemblyProduct("SSH Desk")]
-[assembly: AssemblyVersion("1.5.2.0")]
-[assembly: AssemblyFileVersion("1.5.2.0")]
+[assembly: AssemblyVersion(SSHDesk.Program.Release+".0")]
+[assembly: AssemblyFileVersion(SSHDesk.Program.Release+".0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
 
@@ -24,6 +24,8 @@ namespace SSHDesk
 {
     internal static class Program
     {
+        internal const string Release="1.5.3";
+
         [STAThread]
         public static void Main(string[] args)
         {
@@ -168,13 +170,13 @@ namespace SSHDesk
             };
             Button("Copy").Click += (o,e) => Copy();
             Button("Address").Click += (o,e) => ChooseAddress();
-            Button("Refresh").Click += async (o,e) => { if (AllowDiscard()) await Reload(false); };
-            Button("Power").Click += async (o,e) => { if (AllowDiscard()) await Power(); };
+            Button("Refresh").Click += async (o,e) => { if (EditingStart || AllowDiscard()) await Reload(false); };
+            Button("Power").Click += async (o,e) => { if ((EditingStart && !current.Running) || AllowDiscard()) await Power(); };
             Button("Dismiss").Click += (o,e) => Show("Notice",false);
             Button("CopyError").Click += (o,e) => {
                 try
                 {
-                    Clipboard.SetText("SSH Desk 1.5.2 | Windows "+Environment.OSVersion.Version+" | "+Tools.NativePackage()+"\r\n"+Text("NoticeText").Text);
+                    Clipboard.SetText("SSH Desk "+Program.Release+" | Windows "+Environment.OSVersion.Version+" | "+Tools.NativePackage()+"\r\n"+Text("NoticeText").Text);
                     Button("CopyError").Content="Copied";
                 }
                 catch (Exception) { Button("CopyError").Content="Try again"; }

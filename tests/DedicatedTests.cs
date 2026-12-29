@@ -147,8 +147,145 @@ namespace SSHDesk
             Assert(fake.Changes==0 && fake.Stops==0 && fake.Starts==0,"network selection does not change unrelated settings");
         }
 
+        private static void StartReadiness()
+        {
+            var server=new Simulated();
+            var local=new BindAddress{Address="127.0.0.1",Prefix=32};
+            var lan=new BindAddress{Address="192.168.1.27",Prefix=24,InterfaceIndex=2,Mode=LanMode.Rule};
+            server.Server.LivePort=0;
+            server.Server.Problem="The service is running but has no listening addresses yet. Click Refresh.";
+            server.Server.Bindings=new[]{lan,local};
+            int prompts=0;
+            var ui=new Desk(server,message=>{prompts++;return false;});
+            ui.Populate(server.Server);
+            ui.ChooseDedicated(null);
+            var start=ui.D<Button>("Submit");
+            var hint=ui.D<TextBlock>("Hint");
+            var network=ui.D<ComboBox>("Bind");
+            var name=ui.D<TextBox>("Login");
+            var port=ui.D<TextBox>("Listen");
+            var pass=ui.D<PasswordBox>("Next");
+            var repeat=ui.D<PasswordBox>("Again");
+            var boot=ui.D<CheckBox>("AutoStart");
+            name.Text="QA Ops";
+            port.Text="2444";
+            boot.IsChecked=true;
+            network.SelectedItem=local;
+            Assert(!start.IsEnabled && hint.Text.Contains("Retrying") && (string)start.ToolTip==hint.Text &&
+                ToolTipService.GetShowOnDisabled(start),"explain why the listener is not ready");
+            Render(ui.Window,"waiting-for-ssh",660,start);
+            pass.Password=repeat.Password=Sample;
+            server.InspectFailed=true;
+            Finish(ui.PollNow());
+            Assert(!start.IsEnabled && hint.Text.Contains("Status unavailable") && name.Text=="QA Ops",
+                "transient inspection failure keeps the form blocked and intact");
+            server.InspectFailed=false;
+
+            // The next read returns a different snapshot, just as it does on Windows.
+            var ready=new Simulated().Server;
+            ready.Bindings=new[]{lan,new BindAddress{Address="127.0.0.1",Prefix=32}};
+            server.Server=ready;
+            Finish(ui.PollNow());
+            Assert(start.IsEnabled && ui.Find<TextBlock>("Headline").Text=="SSH is running",
+                "Create and start recovers when sshd starts listening after the initial snapshot");
+            Assert(network.SelectedItem==ready.Bindings[1] && name.Text=="QA Ops" && port.Text=="2444" &&
+                boot.IsChecked==true && pass.SecurePassword.Length==Sample.Length && repeat.SecurePassword.Length==Sample.Length,
+                "listener retry retains the draft and exact listen address");
+            Assert(prompts==0 && server.Starts==0 && server.Changes==0,"readiness retry has no side effects");
+            server.InspectFailed=true;
+            Finish(ui.Reload(false));
+            Assert(!ui.Find<ContentControl>("DedicatedHost").IsEnabled && !start.IsEnabled,
+                "failed refresh disables submission while status is unknown");
+            Finish(ui.PollNow());
+            server.InspectFailed=false;
+            Finish(ui.PollNow());
+            Assert(start.IsEnabled && ui.Find<ContentControl>("DedicatedHost").IsEnabled &&
+                ui.Find<Border>("Notice").Visibility==Visibility.Collapsed && pass.SecurePassword.Length==Sample.Length,
+                "failed manual refresh cannot leave the whole editor stuck");
+
+            ready.Config=new SshConfig("AllowUsers kai # SSHDesk.SingleUser\n");
+            Finish(ui.Reload(false));
+            Assert(!start.IsEnabled && hint.Text.Contains("Allow only this account") && hint.Text.Contains("kai") &&
+                name.Text=="QA Ops" && pass.SecurePassword.Length==Sample.Length,"refresh retains draft and explains single-account policy");
+            Finish(ui.SubmitDedicated());
+            Assert(prompts==0 && server.Changes==0,"cannot submit through a policy block");
+            ready.Config=new SshConfig("DenyGroups visitors\n");
+            Finish(ui.PollNow());
+            Assert(!start.IsEnabled && hint.Text.Contains("Deny"),"custom access policy remains protected");
+            ready.Config=new SshConfig("PasswordAuthentication no\n");
+            Finish(ui.PollNow());
+            Assert(!start.IsEnabled && hint.Text.Contains("password"),"show password policy on the form");
+            ready.Config=new SshConfig("Include custom.conf\n");
+            Finish(ui.PollNow());
+            Assert(!start.IsEnabled && hint.Text==ready.Config.Locked,"locked configuration retains the original reason");
+            ready.Config=new SshConfig("");
+            ready.Running=false;
+            ready.LivePort=0;
+            Finish(ui.PollNow());
+            Assert(!start.IsEnabled && hint.Text.Contains("Start service") && server.Starts==0,"poll never starts a stopped service");
+            Finish(ui.Power());
+            Assert(start.IsEnabled && server.Starts==1 && port.Text=="2444" && boot.IsChecked==true &&
+                pass.SecurePassword.Length==Sample.Length && repeat.SecurePassword.Length==Sample.Length &&
+                ui.Find<ContentControl>("DedicatedHost").Visibility==Visibility.Visible,"manual service start retains creation form");
+
+            network.SelectedItem=lan;
+            var otherNic=new BindAddress{Address=lan.Address,Prefix=24,InterfaceIndex=3,Mode=LanMode.Rule};
+            ready.Bindings=new[]{otherNic,local};
+            Finish(ui.Reload(false));
+            Assert(!start.IsEnabled && network.SelectedItem==null,"do not switch adapters or fall back to loopback on refresh");
+            Finish(ui.PollNow());
+            Assert(!start.IsEnabled && network.SelectedItem==null,"do not forget a missing adapter on the next poll");
+            var unavailable=new BindAddress{Address=lan.Address,Prefix=24,InterfaceIndex=2,Mode=LanMode.NotPrivate};
+            ready.Bindings=new[]{unavailable,local};
+            Finish(ui.PollNow());
+            Assert(!start.IsEnabled && network.SelectedItem==unavailable && hint.Text.Contains("This PC only"),
+                "reappearing public address remains blocked");
+            ready.Bindings=new[]{local,lan};
+            Finish(ui.PollNow());
+            Assert(start.IsEnabled && network.SelectedItem==lan && start.ToolTip==null && prompts==0,
+                "only the verified original adapter unlocks without user reselection");
+            ready.Bindings=new[]{unavailable,local};
+            Finish(ui.Reload(false));
+            var reading=ui.PollNow();
+            network.SelectedItem=local;
+            Finish(reading);
+            Assert(start.IsEnabled && network.SelectedItem==local && name.Text=="QA Ops","late poll cannot reset a manual selection");
+            network.SelectedItem=unavailable;
+            reading=ui.PollNow();
+            ui.D<Button>("Back").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Finish(reading);
+            Assert(ui.Find<ContentControl>("DedicatedHost").Visibility==Visibility.Collapsed &&
+                pass.SecurePassword.Length==0 && repeat.SecurePassword.Length==0,"cancelled draft stays closed and cleared");
+            ui.ChooseDedicated(null);
+            Assert(network.SelectedItem==local && start.IsEnabled,"new draft defaults to a usable option, not a public adapter");
+            ready.RuleError="Cannot manage the firewall rule.";
+            ready.Bindings=new[]{lan,local};
+            Finish(ui.Reload(false));
+            Assert(start.IsEnabled && network.SelectedItem==local,"firewall rule failure does not block local access");
+            network.SelectedItem=lan;
+            Assert(!start.IsEnabled && hint.Text==ready.RuleError,"rule error only applies to a binding requiring that rule");
+            ready.RuleError="";
+            ready.Profiles=new[]{Profile("Dev.Admin",1)};
+            ready.LivePort=0;
+            ui.Populate(ready);
+            ui.Find<ListBox>("AccountList").SelectedIndex=0;
+            port.Text="2345";
+            Assert(!start.IsEnabled && (string)start.Content=="Enable and start","existing account waits for the listener too");
+            ready.LivePort=22;
+            Finish(ui.PollNow());
+            Assert(start.IsEnabled && port.Text=="2345" && network.SelectedItem==lan && name.Text=="Dev.Admin",
+                "retry also retains disabled account settings");
+            ui.ChooseDedicated(null);
+            pass.Password=repeat.Password=Sample;
+            server.Server=new Status{Computer="ANOTHER-PC"};
+            Finish(ui.Reload(false));
+            Assert(pass.SecurePassword.Length==0 && repeat.SecurePassword.Length==0 &&
+                ui.Find<ContentControl>("DedicatedHost").Visibility==Visibility.Collapsed,"no draft on a different computer");
+        }
+
         private static void DedicatedTests()
         {
+            StartReadiness();
             var p=new DedicatedProfile{Name="sshops",Port=2202,Sid=SidSample,Verifier=DedicatedProfile.Random(48)};
             foreach (string value in new[]{"a","ops_x","admin-1","ops98765432101234567","Ops.Team","Alice","ALEX","123","a b","9Ops","_OPS","小李.開發"})
                 Assert(DedicatedProfile.ValidName(value),"accepted login "+value);

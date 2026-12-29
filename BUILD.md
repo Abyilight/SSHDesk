@@ -16,6 +16,8 @@ The standard user tests exercise the exact older description, receipt / SID bind
 
 The release targets .NET Framework 4.7.2 or later and uses AnyCPU without Prefer32Bit. The Windows service and firewall rules live on the destination PC. The program directory can be read-only. Machine-specific values in the tests are synthetic and are not compiled into SSHDesk.exe.
 
+The start-form regression tests use the same poll as the four-second UI timer. They simulate a late listener, failing status reads, an explicit service start, policy changes and a network adapter disappearing and returning. They check that the form recovers without submitting, moving the selected address to a different adapter, or clearing credentials on refresh. Cancelling the form or switching computers still clears the password fields.
+
 
 ## Release verification
 

@@ -44,17 +44,19 @@ namespace SSHDesk
             Assert(StartupLink.Image(p.Id).StartsWith("\"") && StartupLink.Image(p.Id).EndsWith("\" --service "+p.Id),
                 "quoted protected service path, no credentials");
             string image=StartupLink.Image(p.Id);
-            Assert(image.Contains("1.5.2") && StartupLink.HostFor(p.Id,image)==StartupLink.HostPath,"versioned host");
+            Assert(image.Contains("1.5.3") && StartupLink.HostFor(p.Id,image)==StartupLink.HostPath,"versioned host");
             string subnetImage=StartupLink.Image(p.Id,true);
             Assert(subnetImage!=image && StartupLink.HostFor(p.Id,subnetImage)==StartupLink.HostPath,"subnet-only mode explicitly recorded per service");
-            foreach (var oldVersion in new[]{"1.5.0","1.5.1"})
+            foreach (var oldVersion in new[]{"1.5.0","1.5.1","1.5.2"})
             {
-                Assert(StartupLink.HostFor(p.Id,image.Replace("1.5.2",oldVersion))==StartupLink.HostPath.Replace("1.5.2",oldVersion),"prior service remains manageable");
-                Assert(StartupLink.HostFor(p.Id,subnetImage.Replace("1.5.2",oldVersion))==null,"no old service with changed network flags");
+                var oldHost=StartupLink.HostPath.Replace(Program.Release,oldVersion);
+                Assert(StartupLink.HostFor(p.Id,image.Replace(Program.Release,oldVersion))==oldHost,"prior service remains manageable");
+                Assert(StartupLink.HostFor(p.Id,subnetImage.Replace(Program.Release,oldVersion))==(oldVersion=="1.5.2"?oldHost:null),
+                    "only recognize subnet-only services on versions that support them");
+                Assert(DedicatedFiles.WorkerPath()!=DedicatedFiles.WorkerPath(oldVersion),"do not overwrite a previous endpoint");
             }
             Assert(StartupLink.HostFor(p.Id,image+" extra")==null && StartupLink.HostFor(Guid.NewGuid().ToString("N"),image)==null,
                 "foreign service or command rejected");
-            Assert(DedicatedFiles.WorkerPath()!=DedicatedFiles.WorkerPath("1.5.0"),"do not overwrite the previous endpoint");
             string fingerprint="SHA256:"+new string('a',43);
             var first=SampleConnection(p,1);var second=SampleConnection(p,2);
             var state=StartupLink.Encode(3000,4400,fingerprint,"In use",new[]{first,second});

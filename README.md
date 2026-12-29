@@ -1,10 +1,10 @@
-# SSH Desk 1.5.2 for Windows
+# SSH Desk 1.5.3 for Windows
 
-**[Download SSHDesk.exe](https://github.com/Abyilight/SSHDesk/releases/download/v1.5.2/SSHDesk.exe)** · [Portable ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.5.2/SSHDesk-English-Portable.zip) · [SHA-256](SHA256SUMS.txt) · [Offline source ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.5.2/SSHDesk-source.zip) · [Build instructions](BUILD.md)
+**[Download SSHDesk.exe](https://github.com/Abyilight/SSHDesk/releases/download/v1.5.3/SSHDesk.exe)** · [Portable ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.5.3/SSHDesk-English-Portable.zip) · [SHA-256](SHA256SUMS.txt) · [Offline source ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.5.3/SSHDesk-source.zip) · [Build instructions](BUILD.md)
 
 Run **SSHDesk.exe** on the PC accepting SSH connections, and approve the Windows administrator prompt. This build is unsigned. There is no separate SSH administrator window. The screenshots use simulated accounts and addresses.
 
-**Fixed in 1.5.2:** A dedicated administrator can use a trusted private subnet when Windows Firewall is already off for the Private profile. The editor shows the exact subnet before you confirm. SSH Desk does not switch the firewall on or off or change the network category.
+**Fixed in 1.5.3:** **Create and start** and **Enable and start** now recover automatically when Windows OpenSSH or the selected network becomes ready. The form explains what is blocking the button. **Refresh** and **Start service** keep the draft open on the same PC.
 
 ![Windows accounts and two running dedicated administrators in one window](home.png)
 
@@ -50,6 +50,16 @@ Dedicated workers report authenticated connections directly. Their local OpenSSH
 
 ![Inline dedicated account form](add-admin.png)
 
+### If Create and start is unavailable
+
+Read the message beside the button or hover over it. While the blocked form is visible, SSH Desk rechecks the service, policy and network about every four seconds. You can also select **Refresh**. The check does not start a service, create an account or submit the form.
+
+- **Checking listener:** Windows reports that OpenSSH is running, but its listening port is not ready. Leave the form open. If the service is stopped or missing, choose **Start service** or **Install and start** above.
+- **Listen on:** Choose a verified private address or **This PC only**. If the selected address disappears, SSH Desk waits for that address, subnet and adapter instead of switching networks.
+- **Sign-in restrictions:** Review the indicated rule or configuration error. If only one account is allowed, select its Windows account row to review **Allow only this account**. SSH Desk will not remove restrictions automatically.
+
+![Automatic listener check beside Create and start](waiting-for-ssh.png)
+
 ### Choose where the administrator can sign in
 
 - **Private network, firewall on:** select the private IPv4 address under **Listen on**. SSH Desk requests a temporary inbound rule for the worker, address and port on the Private profile. The listener itself also checks the client's source address.
@@ -66,7 +76,7 @@ Dedicated workers report authenticated connections directly. Their local OpenSSH
 - **Off by default.** Enabling this option explicitly installs a separate automatic Windows service named `SSHDesk-<profile ID>` for this account. It runs independently after the UI closes. The service starts the existing Windows OpenSSH service when needed, and requires the saved network address and subnet, the expected account and the intact SSH rule. It does not switch to a different address. If startup fails, check the network, refresh the account, clean up and enable it again.
 - The service uses a protected copy of the host under `%ProgramFiles%\SSH Desk`. Its LocalSystem controller manages Windows state; a restricted child handles network traffic. The controller publishes admin-only connection metadata locally. No password is passed on the command line. Selecting **Disable access** removes this account's service. To change the startup choice, disable access first, then re-enable with the new choice.
 - Disable all dedicated accounts and delete those you no longer need before removing SSH Desk. Deleting the portable executable alone does **not** remove opt-in services, local accounts or OpenSSH configuration.
-- **Upgrading from 1.5.0 or 1.5.1:** close the old app before running 1.5.2. Existing account records and passwords are retained. Previously installed startup accounts can be managed from 1.5.2. To use the updated network checks for one of them, disable it and enable it again with the new build. A startup service requires the firewall mode you confirmed; it will not silently switch to subnet-only mode if the firewall goes off.
+- **Upgrading from 1.5.0–1.5.2:** close the old app before running 1.5.3. Exiting stops temporary access and may interrupt connections. Account records and passwords are retained. You can still manage previously installed startup services, including 1.5.2 subnet-only services. A startup service requires the firewall mode you confirmed; it will not silently switch to subnet-only mode if the firewall goes off.
 - **Upgrading from 1.4:** disable active access and close the old app first. The previous machine-protected account record is recognized on the same machine without automatic activation. New records are separate per account. Saving an updated record uses the 1.5 format; do not alternate releases against the same records.
 
 ### What the restrictions cover

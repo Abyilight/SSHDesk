@@ -40,8 +40,13 @@ namespace SSHDesk
             };
             public int Starts, Stops, Installs, Enables, Changes;
             public int SetupError;
+            public bool InspectFailed;
             public string LastAdminSid;
-            public Status Inspect() { return Server; }
+            public Status Inspect()
+            {
+                if (InspectFailed) throw new InvalidOperationException("Status unavailable.");
+                return Server;
+            }
             public void Start(bool install,bool enable,string source=null)
             {
                 Starts++;

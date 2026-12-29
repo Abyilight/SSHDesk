@@ -224,7 +224,7 @@ namespace SSHDesk
             File.Delete(p.KeyPath);
         }
 
-        internal static string WorkerPath(string version="1.5.2")
+        internal static string WorkerPath(string version=Program.Release)
         {
             string arch=Tools.NativePackage()=="Win32" ? "386" : Tools.NativePackage()=="ARM64" ? "arm64" : "amd64";
             return Path.Combine(Root,"SSHDeskEndpoint-"+version+"-"+arch+".exe");

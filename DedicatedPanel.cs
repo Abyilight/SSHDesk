@@ -11,11 +11,17 @@ namespace SSHDesk
     {
         private StackPanel dedicatedView;
         private ManagedAccount chosen;
+        private string editorComputer;
         private bool showDedicated,changing;
         private TextBox dedicatedName,listen;
         private PasswordBox previous,next,again;
         private ComboBox bindings;
+        private BindAddress missingBinding;
         private CheckBox autoStart;
+        private bool EditingStart
+        {
+            get {return showDedicated && !changing && (chosen==null || (!chosen.Live && !chosen.Profile.NeedsCleanup));}
+        }
         internal T D<T>(string key) where T:class {return (T)dedicatedView.FindName(key);}
         private void Visible(string key,bool visible) {D<UIElement>(key).Visibility=visible?Visibility.Visible:Visibility.Collapsed;}
 
@@ -31,7 +37,8 @@ namespace SSHDesk
             again=D<PasswordBox>("Again");
             bindings=D<ComboBox>("Bind");
             autoStart=D<CheckBox>("AutoStart");
-            bindings.SelectionChanged+=(o,e)=>{if (showDedicated && !busy) RenderDedicated();};
+            bindings.SelectionChanged+=(o,e)=>{if (showDedicated && !busy && !filling) RenderDedicated();};
+            ToolTipService.SetShowOnDisabled(D<Button>("Submit"),true);
             D<Button>("Change").Click+=(o,e)=>{ClearDedicated();changing=true;RenderDedicated();previous.Focus();};
             D<Button>("Submit").Click+=async(o,e)=>await SubmitDedicated();
             D<Button>("Delete").Click+=async(o,e)=>await DeleteDedicated();
@@ -67,15 +74,33 @@ namespace SSHDesk
         {
             ClearDedicated();
             chosen=null;
+            editorComputer=null;
+            missingBinding=null;
             showDedicated=changing=false;
             ShowTable(Find<RadioButton>("SessionsTab").IsChecked==true);
         }
 
-        internal void ChooseDedicated(ManagedAccount item)
+        private void SetListenChoices(BindAddress wanted)
+        {
+            // A rescan creates new objects. Keep the same adapter and subnet, even
+            // across a brief outage; never move a draft to a different network.
+            BindAddress selected;
+            if (wanted!=null)
+                selected=current.Bindings.FirstOrDefault(a=>a.Cidr==wanted.Cidr && a.InterfaceIndex==wanted.InterfaceIndex);
+            else if (chosen!=null && chosen.Profile.Bind!="")
+                selected=current.Bindings.FirstOrDefault(a=>a.Cidr==chosen.Profile.Bind);
+            else selected=current.Bindings.FirstOrDefault(a=>a.CanUse) ?? current.Bindings.FirstOrDefault();
+            missingBinding=selected==null ? wanted : null;
+            bindings.ItemsSource=current.Bindings;
+            bindings.SelectedItem=selected;
+        }
+
+        internal void ChooseDedicated(ManagedAccount item,BindAddress restore=null)
         {
             ClearSecrets();
             ClearDedicated();
             chosen=item;
+            editorComputer=current.Computer;
             showDedicated=true;
             changing=dirty=false;
             Show("Notice",false);
@@ -84,10 +109,7 @@ namespace SSHDesk
             dedicatedName.Text=item==null?"":item.Profile.Name;
             listen.Text=(item==null?suggested:item.Profile.Port).ToString();
             autoStart.IsChecked=item!=null && item.Profile.Boot;
-            bindings.ItemsSource=current.Bindings;
-            if (item!=null && item.Profile.Bind!="")
-                bindings.SelectedItem=current.Bindings.FirstOrDefault(a=>a.Cidr==item.Profile.Bind);
-            else bindings.SelectedIndex=current.Bindings.Length==0?-1:0;
+            SetListenChoices(restore);
             ShowTable(Find<RadioButton>("SessionsTab").IsChecked==true);
             SyncSelection();
             PaintStatus();
@@ -95,13 +117,62 @@ namespace SSHDesk
             if (item==null) dedicatedName.Focus();
         }
 
-        private void RenderDedicated()
+        private bool WaitingToStart()
+        {
+            return !busy && !exiting && EditingStart && (current==null || !D<Button>("Submit").IsEnabled) && !bindings.IsDropDownOpen &&
+                Window.WindowState!=WindowState.Minimized && Find<RadioButton>("SessionsTab").IsChecked!=true;
+        }
+
+        // The session list alone cannot tell when sshd or the selected NIC is ready.
+        // Use the same serialized poll, but only rescan for a blocked start form.
+        private async Task RetryStartCheck()
+        {
+            if (!WaitingToStart()) return;
+            var before=current;
+            var editor=chosen;
+            Status fresh=null;
+            string error=null;
+            try {fresh=await Task.Run(()=>ReadSnapshot());}
+            catch (Exception ex) {error="Could not check OpenSSH. Retrying automatically. "+ex.Message;}
+            // The user may have closed the form or resolved the issue during the read.
+            if (before!=current || editor!=chosen || !WaitingToStart()) return;
+            if (error!=null)
+            {
+                if (current==null) Announce(error,2);
+                else RenderDedicated(error);
+                return;
+            }
+            if (fresh.Computer!=editorComputer) return;
+            if (current==null) Show("Notice",false);
+            Populate(fresh,preserveStart:true);
+        }
+
+        private string StartIssue(BindAddress address)
+        {
+            if (!current.Installed) return "Choose Install and start above to set up Windows OpenSSH.";
+            if (current.Disabled && !current.Running) return "Windows OpenSSH is disabled. Choose Start service above to review.";
+            if (!current.Running) return "Windows OpenSSH is stopped. Choose Start service above.";
+            if (current.Disabled) return "The sshd service is disabled. Review its startup type in Windows Services.";
+            if (current.LivePort==0) return "Waiting for Windows OpenSSH to listen on TCP "+current.Config.Port+". Retrying automatically.";
+            if (current.ConfigError!="") return current.ConfigError;
+            if (current.Problem!="") return current.Problem;
+            if (current.AdminError!="") return current.AdminError;
+            var config=current.Config;
+            if (config.Locked!="") return config.Locked;
+            if (config.Only!="") return "Only "+config.Only+" can sign in. Select that row and review “Allow only this account”.";
+            if (config.AccessRules) return "Review the Allow or Deny rules in sshd_config. SSH Desk will not override them.";
+            if (config.PasswordRestricted) return "SSH password sign-in is restricted. Review authentication in sshd_config.";
+            if (address==null) return "Choose an available address under Listen on.";
+            if (!address.CanUse) return "Choose a Private address or This PC only under Listen on.";
+            if (address.RequiresRule && current.RuleError!="") return current.RuleError;
+            return "";
+        }
+
+        private void RenderDedicated(string checkError=null)
         {
             bool adding=chosen==null;
             bool live=!adding && chosen.Live;
             bool recover=!adding && !live && chosen.Profile.NeedsCleanup;
-            bool blocked=!current.Running || current.LivePort==0 || current.ConfigError!="" || current.Config.Only!="" ||
-                current.Config.AccessRules || current.Config.Locked!="" || current.Config.PasswordRestricted;
             dedicatedName.IsEnabled=adding;
             D<TextBlock>("Heading").Text=changing?"Change SSH password":adding?"New SSH administrator":chosen.Profile.Name+"   /   SSH admin";
             D<TextBlock>("State").Text=recover?"Review access":live?chosen.Profile.Boot?"Starts with Windows":"SSH enabled":adding?"New account":"Disabled";
@@ -111,7 +182,8 @@ namespace SSHDesk
             string notice="";
             if (!changing && !recover && !live)
             {
-                notice=address==null?"Select an available listen address.":address.Notice;
+                notice=address==null ? (missingBinding==null ? "Select an available listen address." :
+                    "The selected address is no longer available. Waiting for it to return, or choose a different address.") : address.Notice;
                 if (address!=null && address.Loopback && !current.Bindings.Any(b=>!b.Loopback && b.CanUse))
                     notice="No verified private LAN is available. Only this PC can connect.";
             }
@@ -132,13 +204,17 @@ namespace SSHDesk
             Visible("Change",!adding && !changing && !live && !recover);
             D<Button>("Back").Content=changing || adding?"Cancel":"Done";
             var submit=D<Button>("Submit");
-            submit.IsEnabled=live || recover || changing || (!blocked && address!=null && address.CanUse);
+            string issue=EditingStart ? checkError ?? StartIssue(address) : "";
+            submit.IsEnabled=issue=="";
+            submit.ToolTip=issue=="" ? null : issue;
             submit.Content=recover?"Disable and clean up":live?"Disable access":changing?"Save password":adding?"Create and start":"Enable and start";
             submit.Background=Brush(live||recover?"#AC3044":"#265FE3");
-            D<TextBlock>("Hint").Text=recover?"An earlier session needs cleanup. Disable this account before starting it again.":
+            var hint=D<TextBlock>("Hint");
+            hint.Foreground=Brush(issue==""?"#435A7C":"#805106");
+            hint.Text=recover?"An earlier session needs cleanup. Disable this account before starting it again.":
                 changing?"This only changes the SSH password. Access stays disabled.":
                 live?chosen.Profile.Boot?"Starts with Windows. Disable to edit or delete.":"Minimize to keep running. Disable to edit or delete.":
-                blocked?"Start OpenSSH and resolve any sign-in restrictions first.":
+                issue!=""?issue:
                 "Starting restarts Windows OpenSSH and may interrupt other sessions.";
             if (live)
             {
@@ -149,6 +225,7 @@ namespace SSHDesk
 
         private async Task FinishDedicated(ManagedAccount item,string message,Exception failure)
         {
+            var requested=bindings.SelectedItem as BindAddress;
             Status fresh=null;
             try {fresh=await Task.Run(()=>ReadSnapshot());}
             catch (Exception ex) {failure=new InvalidOperationException((failure==null?message:failure.Message)+" Refresh failed: "+ex.Message);}
@@ -160,10 +237,9 @@ namespace SSHDesk
                 if (entry!=null) ChooseDedicated(entry);
                 else if (failure!=null && item.Profile.Sid==null)
                 {
-                    ChooseDedicated(null);
+                    ChooseDedicated(null,requested);
                     dedicatedName.Text=item.Profile.Name;
                     listen.Text=item.Profile.Port.ToString();
-                    bindings.SelectedItem=current.Bindings.FirstOrDefault(a=>a.Cidr==item.Profile.Bind);
                 }
             }
             if (failure==null) Announce(message,1);
@@ -187,7 +263,7 @@ namespace SSHDesk
 
         internal async Task SubmitDedicated()
         {
-            if (busy || !showDedicated) return;
+            if (busy || !showDedicated || current==null) return;
             var item=chosen;
             bool create=item==null;
             if (!create && (item.Live || item.Profile.NeedsCleanup))
@@ -205,6 +281,11 @@ namespace SSHDesk
                 return;
             }
             var address=bindings.SelectedItem as BindAddress;
+            if (!changing)
+            {
+                string issue=StartIssue(address);
+                if (issue!="") {Announce(issue,0);return;}
+            }
             string message="";
             Exception failure=null;
             using (var oldPassword=previous.SecurePassword)
@@ -229,12 +310,10 @@ namespace SSHDesk
                         string name=create?dedicatedName.Text.Trim():item.Profile.Name;
                         if (!DedicatedProfile.ValidName(name)) throw new ArgumentException(DedicatedProfile.NameHint);
                         int n=Input.Port(listen.Text);
-                        if (current.LivePort==0 || !current.Running) throw new InvalidOperationException("Start Windows OpenSSH first.");
                         if (current.Port==n || entries.Any(e=>e!=item && e.Live && e.Profile.Port==n))
                             throw new ArgumentException("Choose a free port different from every active SSH port.");
                         if (create && (entries.Any(e=>string.Equals(e.Profile.Name,name,StringComparison.OrdinalIgnoreCase)) || current.Users.Any(u=>u.Matches(name))))
                             throw new ArgumentException("This account already exists. Choose its row to manage it.");
-                        if (address==null) throw new ArgumentException("Select an address available on this PC.");
                         if (create) Input.Password(password,confirmation);
                         bool boot=autoStart.IsChecked==true;
                         string scope=address.Scope;

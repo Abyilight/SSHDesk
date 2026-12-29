@@ -366,8 +366,10 @@ namespace SSHDesk
 
         internal Task PollNow()
         {
-            if (busy || exiting || current==null || !polling.IsCompleted) return polling;
-            polling=UpdateSessions();
+            if (busy || exiting || !polling.IsCompleted) return polling;
+            // A failed manual refresh invalidates current and disables the whole
+            // editor. It must not also stop retries for the open start form.
+            polling=current==null ? RetryStartCheck() : UpdateSessions();
             return polling;
         }
 
@@ -420,6 +422,7 @@ namespace SSHDesk
                 }
                 if (showDedicated && chosen!=null && chosen.Live) D<TextBlock>("Log").Text=chosen.Access.Last;
                 PaintDirectory();
+                if (failed.Count==0) await RetryStartCheck();
             }
             catch (Exception e) {Announce("Could not refresh connections. "+e.Message,2);}
         }

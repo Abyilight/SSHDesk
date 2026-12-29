@@ -34,15 +34,16 @@ namespace SSHDesk
 
         internal const string SubnetSwitch="--service-subnet";
         private static string HostPathFor(string version) {return Path.Combine(DedicatedFiles.Root,"SSHDeskService-"+version+".exe");}
-        internal static readonly string HostPath=HostPathFor("1.5.2");
-        private static readonly string[] PreviousVersions={"1.5.0","1.5.1"};
+        internal static readonly string HostPath=HostPathFor(Program.Release);
+        private static readonly string[] PreviousVersions={"1.5.0","1.5.1","1.5.2"};
         private string workerPath;
         internal static string Name(string id) {return "SSHDesk-"+id;}
         internal static string StatePath(string id) {return Path.Combine(DedicatedFiles.Root,id+".state");}
-        internal static string Image(string id,bool subnetOnly=false)
+        private static string ServiceImage(string host,string id,bool subnetOnly)
         {
-            return "\""+HostPath+"\" "+(subnetOnly?SubnetSwitch:"--service")+" "+id;
+            return "\""+host+"\" "+(subnetOnly?SubnetSwitch:"--service")+" "+id;
         }
+        internal static string Image(string id,bool subnetOnly=false) {return ServiceImage(HostPath,id,subnetOnly);}
         internal string Fingerprint {get;private set;}
         internal string Last {get;private set;}
         internal SshSession[] Sessions {get;private set;}
@@ -58,7 +59,9 @@ namespace SSHDesk
             foreach (string version in PreviousVersions)
             {
                 string previous=HostPathFor(version);
-                if (string.Equals(image,"\""+previous+"\" --service "+id,StringComparison.OrdinalIgnoreCase)) return previous;
+                if (string.Equals(image,ServiceImage(previous,id,false),StringComparison.OrdinalIgnoreCase) ||
+                    (version=="1.5.2" && string.Equals(image,ServiceImage(previous,id,true),StringComparison.OrdinalIgnoreCase)))
+                    return previous;
             }
             return null;
         }
@@ -76,7 +79,7 @@ namespace SSHDesk
                     !string.Equals(key.GetValue("ObjectName") as string,"LocalSystem",StringComparison.OrdinalIgnoreCase) ||
                     (int)key.GetValue("Type",0)!=16)
                     throw new InvalidOperationException("An unrelated Windows service uses this name. No service was changed.");
-                if (profile!=null) profile.SubnetOnly=string.Equals(image,Image(id,true),StringComparison.OrdinalIgnoreCase);
+                if (profile!=null) profile.SubnetOnly=string.Equals(image,ServiceImage(host,id,true),StringComparison.OrdinalIgnoreCase);
                 return host;
             }
         }

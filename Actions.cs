@@ -41,7 +41,7 @@ namespace SSHDesk
                     await Task.Run(()=>server.Start(false,false));
                     s=await Task.Run(()=>ReadSnapshot());
                 }
-                Populate(s);
+                Populate(s,preserveStart:!onOpen);
                 RestoreSelection(restore);
                 if (onOpen && (!s.Installed || (s.Disabled && !s.Running))) await Power();
             }
@@ -61,7 +61,7 @@ namespace SSHDesk
                     current.LanPort==after.LanPort && current.Running==after.Running &&
                     current.LivePort==after.LivePort && current.Installed==after.Installed)
                     SetBusy(false,"");
-                else Populate(after);
+                else Populate(after,preserveStart:true);
             }
             catch (Exception)
             {
@@ -118,6 +118,7 @@ namespace SSHDesk
             }
             if (!s.Running && s.Disabled && !Ask("Windows has disabled sshd. This changes its startup type to Manual and starts the service now.","Enable SSH?","Enable and start")) return;
             if (s.Running && !Ask("Stopping SSH prevents new sign-ins and may interrupt active connections.","Stop SSH on this PC?","Stop service")) return;
+            bool starting=!s.Running;
             ClearSecrets();
             SetBusy(true,s.Running ? "Stopping SSH" : s.Installed ? "Starting SSH" : "Installing OpenSSH");
             await polling;
@@ -125,9 +126,9 @@ namespace SSHDesk
             Exception failure=null;
             try
             {
-                if (s.Running) await Task.Run(()=>server.Stop());
-                else await Task.Run(()=>server.Start(!s.Installed,s.Disabled,source));
-                Populate(await Task.Run(()=>ReadSnapshot()));
+                if (starting) await Task.Run(()=>server.Start(!s.Installed,s.Disabled,source));
+                else await Task.Run(()=>server.Stop());
+                Populate(await Task.Run(()=>ReadSnapshot()),preserveStart:starting);
             }
             catch (Exception ex) { failure=ex; }
             if (failure!=null) await Failed(failure,false);
