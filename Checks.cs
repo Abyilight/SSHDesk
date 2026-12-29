@@ -214,8 +214,10 @@ namespace SSHDesk
                 if (File.Exists(fixture))
                 {
                     string exe=Tools.ServerPath();
-                    string synthetic=start+"HostKey \""+fixture.Replace('\\','/')+"\"\nPasswordAuthentication yes\n";
-                    string edited=new SshConfig(synthetic).Edit(2222,"demoacct");
+                    string matchAdmin="Match Group administrators\n    AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys\n";
+                    string synthetic=start+"HostKey \""+fixture.Replace('\\','/')+"\"\nPasswordAuthentication yes\n"+matchAdmin;
+                    string edited=new SshConfig(synthetic).Edit(2222,"Tech Lead");
+                    Assert(edited.EndsWith(matchAdmin) && edited.Contains("AllowUsers \"tech lead\""),"preserve administrator key settings");
                     File.WriteAllText(file,synthetic,new UTF8Encoding(false));
                     store.Replace(synthetic,edited,p=>Tools.Validate(exe,p));
                     Assert(store.Read()==edited,"sshd -t accepted staged config");

@@ -187,6 +187,12 @@ namespace SSHDesk
         public int LivePort;
         public string[] Addresses = new string[0];
         public string User = "";
+        public LocalAdmin[] Admins = new LocalAdmin[0];
+        public string AdminError = "";
+        public LocalAdmin AdminFor(string name)
+        {
+            return Admins.FirstOrDefault(a=>a.Matches(name));
+        }
         public string Problem = "";
         public string ConfigError = "";
         public string RuleError = "";
@@ -207,13 +213,22 @@ namespace SSHDesk
         public Status Before;
         public int Port;
         public string User;
+        public LocalAdmin Admin;
         public bool Create, ChangePassword, SingleUser, Lan;
         public SecureString Old, Next, Confirmation;
         public string Edited;
         public int LanPort { get { return Lan ? Port : 0; } }
 
+        public void CheckAdmin(LocalAdmin[] admins)
+        {
+            if (Admin==null || Create || ChangePassword || !Admin.Matches(User) ||
+                !admins.Any(a=>a.Matches(User) && a.Sid==Admin.Sid))
+                throw new InvalidOperationException("The selected administrator is unavailable or has changed. Click Refresh and select an enabled local administrator.");
+        }
+
         public void Check()
         {
+            if (Admin!=null) CheckAdmin(Before.Admins);
             if (!Input.ValidName(User))
                 throw new ArgumentException("Use 1 to 20 letters, numbers, spaces, underscores, dots or hyphens. Start with a letter, number or underscore. Do not end with a space or dot.");
             if (Port < 1 || Port > 65535) throw new ArgumentException("Enter a valid TCP port.");

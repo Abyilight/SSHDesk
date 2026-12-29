@@ -55,7 +55,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="Chip" BorderThickness="1" CornerRadius="6" BorderBrush="Transparent"
-                                Background="Transparent" Padding="13,6">
+                                Background="Transparent" Padding="10,6">
                             <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -254,6 +254,14 @@
                         <Border Background="#EFF3F9" CornerRadius="9" DockPanel.Dock="Right" Padding="3">
                             <StackPanel Orientation="Horizontal">
                                 <RadioButton x:Name="Existing" Style="{StaticResource Choice}" GroupName="Mode" IsChecked="True" Content="Existing account"/>
+                                <RadioButton x:Name="Admin" Style="{StaticResource Choice}" GroupName="Mode" AutomationProperties.Name="Administrator">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="M6.5,1 L12,3 V7 C12,10 9,12 6.5,14 C4,12 1,10 1,7 V3 Z M4,7 L6,9 9,5.5"
+                                              Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                              StrokeThickness="1.4" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <TextBlock Text="Administrator"/>
+                                    </StackPanel>
+                                </RadioButton>
                                 <RadioButton x:Name="New" Style="{StaticResource Choice}" GroupName="Mode" AutomationProperties.Name="New account">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Data="M0,5 H10 M5,0 V10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
@@ -263,18 +271,62 @@
                                 </RadioButton>
                             </StackPanel>
                         </Border>
-                        <TextBlock FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Text="Connection settings"/>
+                        <TextBlock FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Text="Connection" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="Username" Style="{StaticResource Field}"/>
-                            <Grid>
+                            <TextBlock x:Name="UsernameLabel" Text="Username" Style="{StaticResource Field}"/>
+                            <Grid x:Name="UsernameInput">
                                 <TextBox x:Name="User" MaxLength="20" Padding="39,0,11,0" AutomationProperties.Name="Username" SpellCheck.IsEnabled="False"/>
                                 <Path Stroke="#7086A6" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                       Data="M12,5 A4,4 0 1 1 4,5 A4,4 0 1 1 12,5 M1,17 C1,10 15,10 15,17"
                                       HorizontalAlignment="Left" Margin="13,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                             </Grid>
+                            <ComboBox x:Name="AdminList" AutomationProperties.Name="Local administrator" Visibility="Collapsed"
+                                      IsEditable="False" IsTextSearchEnabled="True" Height="41" FontSize="16"
+                                      Background="White" BorderBrush="#C9D4E4" Foreground="#122441" VerticalContentAlignment="Center">
+                                <ComboBox.ItemContainerStyle>
+                                    <Style TargetType="ComboBoxItem">
+                                        <Setter Property="Padding" Value="12,7"/>
+                                    </Style>
+                                </ComboBox.ItemContainerStyle>
+                                <ComboBox.Template>
+                                    <ControlTemplate TargetType="ComboBox">
+                                        <Grid>
+                                            <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
+                                                IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
+                                                <ToggleButton.Template>
+                                                    <ControlTemplate TargetType="ToggleButton">
+                                                        <Border CornerRadius="7" Background="White" BorderBrush="#C9D4E4" BorderThickness="1" x:Name="Outline">
+                                                            <DockPanel Margin="13,0">
+                                                                <Path Stroke="#265FE3" StrokeThickness="1.6" VerticalAlignment="Center" Data="M8,1 L15,4 V9 C15,13 11,16 8,18 C5,16 1,13 1,9 V4 Z M5,9 L7,11 11,7" StrokeLineJoin="Round"/>
+                                                                <Path Stroke="#526E99" StrokeThickness="1.6" HorizontalAlignment="Right" VerticalAlignment="Center" Data="M1,1 L6,6 11,1"/>
+                                                            </DockPanel>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#6B96EA"/></Trigger>
+                                                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#356FFA"/></Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </ToggleButton.Template>
+                                            </ToggleButton>
+                                            <TextBlock x:Name="Selected" Text="{TemplateBinding Text}" Margin="40,0,36,0" IsHitTestVisible="False" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                            <Border x:Name="Focus" IsHitTestVisible="False" CornerRadius="7" BorderThickness="1"/>
+                                            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+                                                <Border Background="White" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="220"
+                                                        BorderBrush="#C9D4E4" BorderThickness="1" Padding="3" CornerRadius="7" Margin="0,3">
+                                                    <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+                                                </Border>
+                                            </Popup>
+                                        </Grid>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="SelectedIndex" Value="-1"><Setter TargetName="Selected" Property="Text" Value="Choose an administrator"/><Setter TargetName="Selected" Property="Foreground" Value="#647896"/></Trigger>
+                                            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Focus" Property="BorderBrush" Value="#356FFA"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ComboBox.Template>
+                            </ComboBox>
                         </StackPanel>
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="Port" Style="{StaticResource Field}"/>
@@ -289,6 +341,17 @@
                                 Content="Change password"/>
                         <TextBlock x:Name="AccountHint" Style="{StaticResource Detail}" VerticalAlignment="Center" Text="Sign in with the local Windows password. A PIN will not work."/>
                     </DockPanel>
+                    <Border x:Name="AdminCheck" Visibility="Collapsed" Background="#F1F6FF" CornerRadius="8" Padding="13,10" Margin="0,12,0,0">
+                        <DockPanel>
+                            <Button x:Name="CopyCheck" Content="Copy check" DockPanel.Dock="Right" VerticalAlignment="Center" Background="White"
+                                    BorderBrush="#C9DCF9" Foreground="#184FB6" Margin="12,0,0,0" Padding="12,7" FontSize="13"
+                                    AutomationProperties.Name="Copy administrator privilege check"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock FontWeight="SemiBold" Foreground="#183967" Text="Verify administrator rights"/>
+                                <TextBlock Margin="0,3,0,0" Style="{StaticResource Detail}" Text="Paste this check inside the SSH session. True means you have admin rights."/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
                     <Grid x:Name="Secrets" Visibility="Collapsed" Margin="0,12,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/>

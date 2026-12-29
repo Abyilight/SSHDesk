@@ -7,7 +7,7 @@ using Microsoft.Win32;
 
 namespace SSHDesk
 {
-    internal static class Accounts
+    internal static partial class Accounts
     {
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct User1
@@ -105,18 +105,20 @@ namespace SSHDesk
 
         public static void Validate(Change change)
         {
-            if (string.Equals(Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ProductOptions",
-                "ProductType", ""), "LanmanNT"))
+            if (IsDomainController())
                 throw new InvalidOperationException("SSH Desk manages local accounts. Account changes are unavailable on domain controllers.");
             bool exists = Exists(change.User);
             if (exists && change.Create) throw new InvalidOperationException("That name is taken. Choose a different name or select Existing account.");
             if (!exists && !change.Create) throw new InvalidOperationException("This PC has no local account with that name. Select New account to create one.");
+            if (change.Admin!=null) change.CheckAdmin(Administrators());
         }
 
         // Commit the account change only after the listener and firewall have been verified.
         // Never reset an existing password. Windows verifies the old password itself.
         public static string Commit(Change change)
         {
+            // If membership changed while the service was restarting, roll back the SSH edits.
+            if (change.Admin!=null) { change.CheckAdmin(Administrators()); return ""; }
             if (!change.ChangePassword && !change.Create) return "";
             IntPtr next = IntPtr.Zero, previous = IntPtr.Zero;
             try

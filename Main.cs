@@ -15,8 +15,8 @@ using System.Windows.Shapes;
 [assembly: AssemblyTitle("SSH Desk")]
 [assembly: AssemblyDescription("Windows OpenSSH server manager")]
 [assembly: AssemblyProduct("SSH Desk")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 [assembly: System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
 
@@ -62,7 +62,11 @@ namespace SSHDesk
         private readonly TextBox user, port;
         private readonly PasswordBox old, secret, confirm;
         private readonly CheckBox single, lan;
-        private readonly RadioButton create, existing;
+        private readonly RadioButton create, existing, admin;
+        private readonly ComboBox adminList;
+        private LocalAdmin SelectedAdmin { get { return admin.IsChecked==true ? adminList.SelectedItem as LocalAdmin : null; } }
+        private bool typingNew;
+        private LocalAdmin confirmedAdmin;
         private readonly DispatcherTimer copyTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         private Status current;
         private string selectedIP, command;
@@ -105,6 +109,9 @@ namespace SSHDesk
             lan = Find<CheckBox>("Lan");
             create = Find<RadioButton>("New");
             existing = Find<RadioButton>("Existing");
+            admin = Find<RadioButton>("Admin");
+            adminList = Find<ComboBox>("AdminList");
+            Button("CopyCheck").ToolTip=LocalAdmin.CheckCommand;
             Bind();
             SetBusy(true,"Checking SSH");
         }
@@ -141,7 +148,18 @@ namespace SSHDesk
                 ClearSecrets();
                 copyTimer.Stop();
             };
-            copyTimer.Tick += (o,e) => { copyTimer.Stop(); Text("CopyLabel").Text="Copy"; };
+            copyTimer.Tick += (o,e) => { copyTimer.Stop(); Text("CopyLabel").Text="Copy"; Button("CopyCheck").Content="Copy check"; };
+            Button("CopyCheck").Click += (o,e) => {
+                try
+                {
+                    Clipboard.SetText(LocalAdmin.CheckCommand);
+                    Button("CopyCheck").Content="Copied";
+                    Text("CopyLabel").Text="Copy";
+                    copyTimer.Stop();
+                    copyTimer.Start();
+                }
+                catch (Exception) { Announce("The clipboard is busy. Try copying again.",0); }
+            };
             Button("Copy").Click += (o,e) => Copy();
             Button("Address").Click += (o,e) => ChooseAddress();
             Button("Refresh").Click += async (o,e) => { if (AllowDiscard()) await Reload(false); };
@@ -150,7 +168,7 @@ namespace SSHDesk
             Button("CopyError").Click += (o,e) => {
                 try
                 {
-                    Clipboard.SetText("SSH Desk 1.2.0 | Windows "+Environment.OSVersion.Version+" | "+Tools.NativePackage()+"\r\n"+Text("NoticeText").Text);
+                    Clipboard.SetText("SSH Desk 1.3.0 | Windows "+Environment.OSVersion.Version+" | "+Tools.NativePackage()+"\r\n"+Text("NoticeText").Text);
                     Button("CopyError").Content="Copied";
                 }
                 catch (Exception) { Button("CopyError").Content="Try again"; }
@@ -165,35 +183,57 @@ namespace SSHDesk
                 Edited();
                 if (editingPassword) old.Focus();
             };
-            create.Checked += (o,e) => SwitchMode(true);
-            existing.Checked += (o,e) => SwitchMode(false);
-            user.TextChanged += (o,e) => Edited();
+            create.Checked += (o,e) => SwitchMode();
+            existing.Checked += (o,e) => SwitchMode();
+            admin.Checked += (o,e) => SwitchMode();
+            adminList.SelectionChanged += (o,e) => { if (!filling) { UpdateMode(); Edited(); } };
+            user.TextChanged += (o,e) => { if (!filling) { UpdateMode(); Edited(); } };
             port.TextChanged += (o,e) => Edited();
             single.Click += (o,e) => Edited();
             lan.Click += (o,e) => Edited();
         }
-        private void SwitchMode(bool add)
+        private void SwitchMode()
         {
             if (filling) return;
-            if (add) { existingName=user.Text; user.Text=newName; }
-            else { newName=user.Text; user.Text=existingName; }
+            filling=true;
+            if (typingNew) newName=user.Text; else existingName=user.Text;
+            typingNew=create.IsChecked==true;
+            user.Text=typingNew ? newName : existingName;
             editingPassword = false;
             ClearSecrets();
+            filling=false;
             UpdateMode();
             Edited();
-            user.Focus();
-            user.SelectAll();
+            if (admin.IsChecked==true) adminList.Focus();
+            else { user.Focus(); user.SelectAll(); }
         }
 
         private void UpdateMode()
         {
             bool add = create.IsChecked == true;
-            Show("ChangeSecret",!add);
+            bool privileged=admin.IsChecked==true;
+            Show("UsernameInput",!privileged);
+            Show("AdminList",privileged);
+            Show("AdminCheck",privileged && SelectedAdmin!=null);
+            Text("UsernameLabel").Text=privileged ? "Local administrator" : "Username";
+            Show("ChangeSecret",!add && !privileged);
             Button("ChangeSecret").Content = editingPassword ? "Cancel password change" : "Change password";
-            Show("Secrets",add || editingPassword);
+            Show("Secrets",!privileged && (add || editingPassword));
             Show("OldColumn",!add);
-            Text("AccountHint").Text = add ? "Creates a standard local Windows account on this PC." :
-                editingPassword ? "This also changes the password you use to sign in to Windows." : "Sign in with the local Windows password. A PIN will not work.";
+            string hint=add ? "Creates a standard local Windows account on this PC." :
+                editingPassword ? "This also changes the password you use to sign in to Windows." :
+                current!=null && current.AdminFor(user.Text.Trim())!=null ? "Local administrator. Use the Administrator tab to verify session rights." :
+                "Sign in with the local Windows password. A PIN will not work.";
+            bool unavailable=privileged && (current==null || current.Admins.Length==0);
+            if (privileged && current!=null)
+                hint=current.AdminError!="" ? current.AdminError :
+                    unavailable ? "No eligible local administrator found. Check local accounts in Windows, then click Refresh." :
+                    SelectedAdmin==null ? "Select an enabled member of this PC's Administrators group." :
+                    current.Config.PasswordRestricted ? "SSH policy may require a key for this administrator. Existing sign-in rules still apply." :
+                    "Use this account's Windows password or configured SSH key. Administrator access can change this PC.";
+            Text("AccountHint").Foreground=Brush(unavailable ? "#965105" : "#586C87");
+            Text("AccountHint").Text=hint;
+            adminList.IsEnabled=!unavailable;
         }
 
         private void ClearSecrets() { old.Clear(); secret.Clear(); confirm.Clear(); }
@@ -201,11 +241,19 @@ namespace SSHDesk
         private void Edited()
         {
             if (filling || current==null) return;
-            dirty = create.IsChecked == true || editingPassword || user.Text != current.User ||
+            bool privileged=admin.IsChecked==true;
+            bool pendingAdmin=privileged && SelectedAdmin!=null && !SelectedAdmin.Matches(current.User);
+            dirty = create.IsChecked == true || editingPassword || (privileged ? pendingAdmin : user.Text != current.User) ||
                 port.Text != current.Config.Port.ToString() || single.IsChecked != (current.Config.Only != "") ||
                 lan.IsChecked != (current.LanPort>0);
+            if (!busy)
+            {
+                Button("Apply").IsEnabled=Find<StackPanel>("Editor").IsEnabled && (!privileged || SelectedAdmin!=null);
+                PaintStatus();
+            }
             Show("Reset",dirty);
-            if (!busy) Text("Footer").Text = dirty ?
+            if (!busy) Text("Footer").Text = privileged && SelectedAdmin==null ? "Select a local administrator to continue." :
+                privileged && confirmedAdmin==null ? "Apply to verify the account and prepare the SSH command." : dirty ?
                 "The command updates when you apply changes." : "SSH starts when you open the app and stays on after you close it.";
         }
     }

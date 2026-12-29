@@ -16,6 +16,7 @@ namespace SSHDesk
                 "2. Paste the command into a terminal on the other computer. Verify the host key fingerprint the first time you connect.\n" +
                 "3. Type the Windows account password. The terminal will hide the characters.\n\n" +
                 "Windows accounts\nSSH Desk remembers the username for this PC only. A new account is a standard local Windows user. Changing its password affects Windows sign-in.\n\n" +
+                "Administrator\nSelect an existing local administrator and apply. After connecting, use Copy check and paste it into the SSH session. True means this session has administrator rights. False means Windows restricted the session. SSH Desk does not elevate accounts.\n\n" +
                 "Access\nThe single-account option restricts all SSH sign-ins, including key-based access. The private LAN rule only applies on private networks to this subnet. Other firewall rules remain in effect.\n\n" +
                 "Service and backups\nOpening SSH Desk starts sshd. Click Stop service to turn it off. When editing sshd_config, SSH Desk saves the original as a .bak file in %ProgramData%\\ssh.",
                 "Close",false,true).ShowDialog();
@@ -124,6 +125,12 @@ namespace SSHDesk
         {
             var lines=new List<string>();
             var before=c.Before;
+            if (c.Admin!=null || (!c.Create && before.AdminFor(c.User)!=null))
+            {
+                lines.Add("Use "+c.User+", an existing local administrator on "+before.Computer+", for SSH. Anyone signing in as this account may control this PC.");
+                if (before.Config.AccessRules || before.Config.Locked!="" || before.Config.PasswordRestricted)
+                    lines.Add("Existing SSH policies still apply. Check that they allow this account and its sign-in method.");
+            }
             if (c.Create) lines.Add("Create a standard Windows account named "+c.User+" on this PC.");
             if (c.ChangePassword) lines.Add("Change the Windows sign-in password for "+c.User+".");
             if (before.Config.Port != c.Port) lines.Add("SSH will listen on TCP port "+c.Port+".");
@@ -147,35 +154,44 @@ namespace SSHDesk
                 try
                 {
                     c.Before=current;
-                    c.User=user.Text.Trim();
+                    c.Admin=SelectedAdmin;
+                    if (admin.IsChecked==true && c.Admin==null)
+                        throw new InvalidOperationException("Choose an enabled local administrator first.");
+                    c.User=c.Admin!=null ? c.Admin.Name : user.Text.Trim();
                     c.Port=Input.Port(port.Text);
                     c.Create=create.IsChecked==true;
-                    c.ChangePassword=!c.Create && editingPassword;
+                    c.ChangePassword=existing.IsChecked==true && editingPassword;
                     c.SingleUser=single.IsChecked==true;
                     c.Lan=lan.IsChecked==true;
-                    c.Old=old.SecurePassword;
-                    c.Next=secret.SecurePassword;
-                    c.Confirmation=confirm.SecurePassword;
+                    if (c.ChangePassword) c.Old=old.SecurePassword;
+                    if (c.ChangePassword || c.Create)
+                    {
+                        c.Next=secret.SecurePassword;
+                        c.Confirmation=confirm.SecurePassword;
+                    }
                     c.Check();
                 }
                 catch (Exception ex) { Announce(ex.Message,2); return; }
                 string ask=ConfirmText(c);
-                if (ask!="" && !Ask(ask,"Apply these changes?","Apply and start")) return;
+                if (ask!="" && !Ask(ask,c.Admin==null ? "Apply these changes?" : "Use this administrator?","Apply and start")) return;
                 ClearSecrets();
                 SetBusy(true,"Applying changes");
                 string warning="";
                 Exception failure=null;
                 try { warning=await Task.Run(()=>server.Apply(c)); }
                 catch (Exception ex) { failure=ex; }
-                if (failure!=null) { await Failed(failure,true); return; }
+                if (failure!=null) { await Failed(failure,c.Admin==null); return; }
                 try
                 {
                     var updated=await Task.Run(()=>server.Inspect());
-                    Populate(updated);
-                    if (warning!="") Announce(warning,0);
+                    Populate(updated,c.Admin);
+                    if (c.Admin!=null && (SelectedAdmin==null || SelectedAdmin.Sid!=c.Admin.Sid))
+                        Announce("Cannot confirm the selected administrator. Refresh and check the account before connecting. "+warning,0);
+                    else if (warning!="") Announce(warning,0);
                     else if (updated.Problem=="" && updated.Running && !updated.Config.AccessRules && updated.Config.Locked==""
                         && !updated.Config.PasswordRestricted && updated.RuleError=="")
-                        Announce(c.Create ? "Account created. Copy the command above to connect." :
+                        Announce(c.Admin!=null ? "SSH is running. Connect as "+c.Admin.Name+" and check session rights after sign-in." :
+                            c.Create ? "Account created. Copy the command above to connect." :
                             c.ChangePassword ? "Windows password updated. SSH is running." : "Settings applied. SSH is running.",1);
                     else if (updated.Running)
                         Text("NoticeText").Text="Changes applied. "+Text("NoticeText").Text;

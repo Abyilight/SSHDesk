@@ -1,8 +1,8 @@
-# SSH Desk 1.2 for Windows
+# SSH Desk 1.3 for Windows
 
-**[Download SSHDesk.exe](https://github.com/Abyilight/SSHDesk/releases/download/v1.2.0/SSHDesk.exe)** · [Portable ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.2.0/SSHDesk-English-Portable.zip) · [SHA-256](SHA256SUMS.txt) · [Offline source ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.2.0/SSHDesk-source.zip) · [Build instructions](BUILD.md)
+**[Download SSHDesk.exe](https://github.com/Abyilight/SSHDesk/releases/download/v1.3.0/SSHDesk.exe)** · [Portable ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.3.0/SSHDesk-English-Portable.zip) · [SHA-256](SHA256SUMS.txt) · [Offline source ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.3.0/SSHDesk-source.zip) · [Build instructions](BUILD.md)
 
-![SSH Desk with example credentials and connection settings](create.png)
+![SSH Desk with a sample local administrator and the SSH session check](administrator.png)
 
 Carry SSHDesk.exe on a USB drive or copy it into any local folder. The app reads the name, network addresses and OpenSSH configuration of the PC where you open it. Each PC keeps its own accounts, host keys, ports and firewall rules.
 
@@ -11,7 +11,7 @@ Carry SSHDesk.exe on a USB drive or copy it into any local folder. The app reads
 1. Copy SSHDesk.exe to the Windows PC that will receive SSH connections. If you have the ZIP, extract it first. Double-click the app and approve the Windows administrator prompt. This build is unsigned.
 2. Check the computer name at the top. SSH Desk starts an installed, stopped service on launch and leaves a running service alone. A disabled service requires confirmation to switch it to Manual.
 3. If Windows needs OpenSSH Server, choose an installation source and click **Install and start**. See the options below.
-4. Choose **Existing account** to use a local Windows user, or **New account** to create a standard local user. Enter the username and TCP port. For a new account, enter the password twice.
+4. Choose **Existing account** for a local Windows user, **Administrator** for a verified local administrator or **New account** for a standard user. Select or enter the username and set the TCP port. Enter a password twice for a new account.
 5. Review the access options and click **Apply and start**. A port or sign-in rule change restarts SSH and can interrupt remote connections. Make these changes from the PC itself when possible.
 6. Use **Change IP** to pick an address reachable from the other computer. Click **Copy** and paste the command into a terminal on that computer. Verify the server's host key fingerprint before you accept the first connection. Type the account password at the prompt. The terminal hides the characters.
 
@@ -19,9 +19,23 @@ Example command for a PC on a private network
 
     ssh -p 2222 devuser@192.168.1.27
 
-Your command will reflect your own PC. Addresses 127.0.0.1 and ::1 work only on the same computer. While editing, the displayed command still represents the current settings.
+Your command will reflect your own PC. Addresses 127.0.0.1 and ::1 work only on the same computer. Apply any pending changes before copying the command.
 
 **Closing the window leaves SSH running.** Click **Stop service** to stop accepting connections. Opening SSH Desk again starts the service. Existing Windows startup settings remain in effect.
+
+## Administrator sign-in
+
+1. On the PC receiving SSH connections, select **Administrator**. The list shows supported local accounts that Windows reports as direct members of the built-in Administrators group. SSH Desk skips disabled, locked and password-expired accounts. Select **Refresh** after changing Windows accounts.
+2. Choose the account and port. **Allow only this account** is optional and blocks other SSH users, including those using keys. Check the firewall and sign-in rules before applying. Anyone who signs in with administrator rights can make system-wide changes.
+3. Click **Apply and start** and confirm the account and computer. SSH Desk checks the account's Windows security identifier and membership again before and after applying settings. It leaves UAC and group memberships unchanged. Changing the selection alone does not grant access through existing SSH restrictions.
+4. Click **Copy** and use the SSH command in a terminal on the other computer. Verify the server fingerprint. Sign in with the selected account's Windows password or an authorized SSH key. A Windows Hello PIN cannot be used.
+5. Click **Copy check** and paste the check into the remote Windows Command Prompt or PowerShell session. You can also type the command below directly in the session.
+
+    powershell.exe -NoLogo -NoProfile -Command "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"
+
+**True** indicates that the session has an active administrator role. **False** indicates a restricted session. Run **whoami** inside the session to verify the identity. If the account is correct, review the PC's sign-in and access policies with its administrator. SSH Desk cannot override those policies. A failed check command leaves session privileges unknown.
+
+The green service indicator confirms a listening SSH service. Only a successful remote sign-in and an in-session check confirm administrator access. See Microsoft's [WindowsPrincipal.IsInRole documentation](https://learn.microsoft.com/en-us/dotnet/api/system.security.principal.windowsprincipal.isinrole?view=netframework-4.8.1) for how Windows evaluates the current token.
 
 ## Supported environments
 
@@ -44,7 +58,8 @@ You need administrator rights on each PC. The app uses Microsoft's Windows OpenS
 - If the PC cannot reach Windows Update or displays 0x800F0954 or 0x800F081F, retry with matching feature media or choose **Bundled offline installer** on a test machine. Respect your organization's installation policies.
 - If Windows Firewall is stopped, SSH Desk asks before starting it. Cancel leaves the installation pending. A disabled service may require help from the system administrator.
 - For DISM errors, see %windir%\Logs\DISM\dism.log. For MSI errors, see MsiInstaller in the Application event log. If sshd is already installed, check the OpenSSH event log, configuration and port availability before retrying startup.
- If OpenSSH is already installed, SSH Desk can start it without downloading anything. If Windows requests a restart, restart the PC and open SSH Desk again. Organizational policies may prevent installation or remote access.
+
+If OpenSSH is already installed, SSH Desk can start it without downloading anything. If Windows requests a restart, restart the PC and open SSH Desk again. Organizational policies may prevent installation or remote access.
 
 ## Accounts and passwords
 

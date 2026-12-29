@@ -114,6 +114,8 @@ namespace SSHDesk
             var s = new Status { Installed = exe != null, User = Accounts.Preferred(),
                 SupportsFeature = Environment.OSVersion.Version >= new Version(10,0,17763) };
             if (!s.Installed) return s;
+            try { s.Admins=Accounts.Administrators(); }
+            catch (Exception e) { s.AdminError="Could not verify local administrators. "+e.Message; }
             using (var service = new ServiceController("sshd"))
             {
                 WaitStable(service);

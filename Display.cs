@@ -42,11 +42,15 @@ namespace SSHDesk
                 Find<System.Windows.Shapes.Ellipse>("Halo").Fill=Brush("#468ACBFA");
                 Button("Address").IsEnabled=Button("Copy").IsEnabled=false;
             }
-            else { PaintStatus(); Edited(); }
+            else if (current==null) PaintStatus();
+            else Edited();
         }
 
-        internal void Populate(Status s)
+        internal void Populate(Status s, LocalAdmin appliedAdmin=null)
         {
+            var previous=appliedAdmin ?? (admin.IsChecked==true ? confirmedAdmin : null);
+            var selection=SelectedAdmin;
+            bool samePc=current!=null && s.Computer==current.Computer;
             current = s;
             Text("Computer").Text=s.Computer;
             Text("Computer").ToolTip="This computer  ·  "+s.Computer;
@@ -54,7 +58,17 @@ namespace SSHDesk
             ClearSecrets();
             editingPassword = false;
             newName="";
-            existing.IsChecked = true;
+            typingNew=false;
+            var preferred=s.AdminFor(s.User);
+            bool keepAdmin=samePc && previous!=null && preferred!=null && preferred.Sid==previous.Sid && previous.Matches(s.User);
+            var selectedNow=selection==null ? null : s.AdminFor(selection.Name);
+            bool invalidated=samePc && !keepAdmin && (previous!=null ||
+                (selection!=null && (selectedNow==null || selection.Sid!=selectedNow.Sid)));
+            confirmedAdmin=keepAdmin ? preferred : null;
+            adminList.ItemsSource=s.Admins;
+            adminList.SelectedItem=invalidated ? null : preferred ?? (s.Admins.Length==1 ? s.Admins[0] : null);
+            if (keepAdmin || invalidated) admin.IsChecked=true;
+            else existing.IsChecked=true;
             user.Text=existingName=s.User;
             port.Text=s.Config.Port.ToString();
             port.IsEnabled=s.Config.Locked=="";
@@ -93,7 +107,11 @@ namespace SSHDesk
             if (current==null || !current.Addresses.Contains(selectedIP))
                 selectedIP = current==null ? null : current.Addresses.FirstOrDefault();
             command = current==null ? "" : current.Command(selectedIP);
-            Text("Command").Text = command!="" ? command : !live ? "Start SSH to see the connection command" :
+            bool waiting=admin.IsChecked==true && (SelectedAdmin==null || confirmedAdmin==null ||
+                SelectedAdmin.Sid!=confirmedAdmin.Sid || dirty);
+            if (waiting) command="";
+            Text("Command").Text = waiting ? (SelectedAdmin==null ? "Choose a local administrator" : "Apply to update the SSH command") :
+                command!="" ? command : !live ? "Start SSH to see the connection command" :
                 "Choose a local account and an IP address";
             Text("Command").ToolTip = command=="" ? null : command;
             Button("Address").IsEnabled=live && current.Addresses.Length>1;
@@ -119,6 +137,7 @@ namespace SSHDesk
             try
             {
                 Clipboard.SetText(command);
+                Button("CopyCheck").Content="Copy check";
                 Text("CopyLabel").Text="Copied";
                 copyTimer.Stop();
                 copyTimer.Start();

@@ -40,6 +40,7 @@ namespace SSHDesk
             };
             public int Starts, Stops, Installs, Enables, Changes;
             public int SetupError;
+            public string LastAdminSid;
             public Status Inspect() { return Server; }
             public void Start(bool install,bool enable,string source=null)
             {
@@ -54,9 +55,15 @@ namespace SSHDesk
             public string Apply(Change c)
             {
                 c.Check();
+                if (c.Admin!=null)
+                {
+                    c.CheckAdmin(Server.Admins);
+                    Assert(c.Next==null && c.Old==null && c.Confirmation==null,"admin login carries no password");
+                }
+                LastAdminSid=c.Admin==null ? null : c.Admin.Sid;
                 ++Changes;
                 Server=new Status { Computer=Server.Computer, Installed=true, User=c.User, Running=true, LivePort=c.Port, Config=new SshConfig(c.Edited),
-                    Addresses=Server.Addresses, LanPort=c.LanPort };
+                    Addresses=Server.Addresses, LanPort=c.LanPort, Admins=Server.Admins };
                 return "";
             }
         }
@@ -135,6 +142,101 @@ namespace SSHDesk
             Assert(desk.Find<TextBlock>("Command").Text=="ssh -p 2222 devuser@192.168.1.27","new connection command");
             Assert(desk.Find<PasswordBox>("Secret").SecurePassword.Length==0,"password cleared after save");
             Render(desk,"applied",732);
+        }
+        private static void AdministratorFlow()
+        {
+            var tech=new LocalAdmin("Tech Lead","S-1-5-21-1-2-3-5012");
+            var other=new LocalAdmin("Ops","S-1-5-21-1-2-3-5210");
+            var replacement=new LocalAdmin("Tech Lead","S-1-5-21-1-2-3-6073");
+            var members=new HashSet<string>{tech.Sid};
+            Assert(Accounts.EligibleAdministrator(tech.Name,tech.Sid,512,members),"enabled administrator");
+            foreach (uint flag in new uint[]{2,16,0x800000})
+                Assert(!Accounts.EligibleAdministrator(tech.Name,tech.Sid,512|flag,members),"unavailable admin");
+            Assert(!Accounts.EligibleAdministrator(replacement.Name,replacement.Sid,512,members),"same name, wrong identity");
+            Assert(!Accounts.EligibleAdministrator(@"domain\ops",tech.Sid,512,members),"local users only");
+            Assert(!Accounts.EligibleAdministrator("admin*",tech.Sid,512,members),"reject unsafe pattern");
+            var fake=new Simulated();
+            fake.Server.Admins=new[]{tech,other};
+            bool allow=false;
+            string asked="";
+            var desk=new Desk(fake,message=>{asked=message;return allow;});
+            desk.Populate(fake.Server);
+            var list=desk.Find<ComboBox>("AdminList");
+            var mode=desk.Find<RadioButton>("Admin");
+            var command=desk.Find<TextBlock>("Command");
+            var apply=desk.Find<Button>("Apply");
+            Assert(!mode.IsChecked.Value && list.Visibility==Visibility.Collapsed,"admin mode opt-in");
+            desk.Find<RadioButton>("New").IsChecked=true;
+            desk.Find<TextBox>("User").Text="newlocal";
+            desk.Find<PasswordBox>("Secret").Password="example password";
+            mode.IsChecked=true;
+            Assert(desk.Find<PasswordBox>("Secret").SecurePassword.Length==0,"admin switch wipes password");
+            Assert(desk.Find<Grid>("Secrets").Visibility==Visibility.Collapsed &&
+                desk.Find<Button>("ChangeSecret").Visibility==Visibility.Collapsed,"admin never asks for credentials");
+            Assert(list.Visibility==Visibility.Visible && list.Items.Count==2 && list.SelectedItem==null,"explicit choice of admin");
+            Assert(!apply.IsEnabled && !desk.Find<Button>("Copy").IsEnabled,"no stale copy or apply while unselected");
+            Finish(desk.Apply());
+            Assert(fake.Changes==0 && asked=="","no hidden user fallback");
+            list.SelectedItem=tech;
+            Assert(apply.IsEnabled && !desk.Find<Button>("Copy").IsEnabled,"pending admin blocks stale command");
+            Assert(desk.Find<Border>("AdminCheck").Visibility==Visibility.Visible,"session check shown");
+            Assert(desk.Find<Button>("CopyCheck").ToolTip.ToString()==LocalAdmin.CheckCommand,"show the exact check");
+            desk.Find<RadioButton>("New").IsChecked=true;
+            Assert(desk.Find<TextBox>("User").Text=="newlocal","keep separate draft");
+            desk.Find<RadioButton>("Existing").IsChecked=true;
+            Assert(desk.Find<TextBox>("User").Text=="kai","restore normal username");
+            mode.IsChecked=true;
+            desk.Find<TextBox>("Port").Text="2222";
+            desk.Find<CheckBox>("Single").IsChecked=true;
+            Finish(desk.Apply());
+            Assert(asked.Contains("Tech Lead") && asked.Contains("administrator") && asked.Contains("STUDIO-PC") && asked.Contains("Only Tech Lead"),"explicit confirmation");
+            Assert(!asked.Contains("example password") && fake.Changes==0,"cancel with no changes");
+            allow=true;
+            Finish(desk.Apply());
+            Assert(fake.Changes==1 && fake.LastAdminSid==tech.Sid && fake.Server.Config.Only=="tech lead","admin applied by SID");
+            Assert(mode.IsChecked==true && list.SelectedItem==tech,"preserve selected role");
+            Assert(command.Text=="ssh -p 2222 -l \"Tech Lead\" 192.168.1.27" && desk.Find<Button>("Copy").IsEnabled,"admin command for spaces");
+            Render(desk,"administrator",780);
+            Assert(list.Text=="Tech Lead","selected name appears");
+            list.SelectedItem=other;
+            Assert(!desk.Find<Button>("Copy").IsEnabled,"pending change clears copied command");
+            desk.Find<Button>("Reset").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(list.SelectedItem==tech && mode.IsChecked==true,"reset to applied admin");
+            fake.Server=new Status { Computer=fake.Server.Computer, Installed=true, Running=true, User=tech.Name,
+                LivePort=2222, Config=fake.Server.Config, Addresses=fake.Server.Addresses, Admins=new[]{replacement} };
+            Finish(desk.Apply());
+            Assert(fake.Changes==1 && !desk.Find<Button>("Copy").IsEnabled && list.SelectedItem==null,"reject replaced SID on submit");
+            fake.Server.Admins=new LocalAdmin[0];
+            fake.Server.AdminError="Directory lookup failed";
+            desk.Populate(fake.Server);
+            mode.IsChecked=true;
+            Assert(!apply.IsEnabled && !list.IsEnabled && desk.Find<TextBlock>("AccountHint").Text==fake.Server.AdminError,"admin lookup error");
+            fake.Server.AdminError="";
+            desk.Populate(fake.Server);
+            mode.IsChecked=true;
+            Assert(!apply.IsEnabled && !desk.Find<Button>("Copy").IsEnabled && list.SelectedItem==null,"no administrators");
+            Assert(desk.Find<Button>("Reset").Visibility==Visibility.Collapsed,"empty selection is not an edit");
+            Render(desk,"no-admin",660);
+            fake.Server.Admins=new[]{other};
+            fake.Server.Config=new SshConfig("DenyGroups administrators\nPasswordAuthentication no\n");
+            desk.Populate(fake.Server);
+            mode.IsChecked=true;
+            Assert(list.SelectedItem==other && !desk.Find<CheckBox>("Single").IsEnabled,"preserve custom ACL");
+            Finish(desk.Apply());
+            Assert(asked.Contains("Existing SSH policies") && fake.Server.Config.Text.Contains("DenyGroups administrators"),"warn and respect policy");
+
+            using (var c=new Change{Before=fake.Server,User=other.Name,Admin=other,Port=22})
+            {
+                c.Check();
+                c.ChangePassword=true;
+                Reject(()=>c.Check(),"no admin credential reset");
+                c.ChangePassword=false; c.Create=true;
+                Reject(()=>c.Check(),"never create privileged accounts");
+                c.Create=false; c.User="kai";
+                Reject(()=>c.Check(),"never use an unrelated username");
+                c.User=other.Name;
+                Reject(()=>c.CheckAdmin(new LocalAdmin[0]),"admin revoked");
+            }
         }
         private static void Render(Desk desk,string name,int width)
         {
@@ -224,6 +326,7 @@ namespace SSHDesk
             try
             {
                 var s=new WindowsServer().Inspect();
+                Console.WriteLine("Eligible local administrators: "+s.Admins.Length+" "+s.AdminError);
                 Console.WriteLine("Installed={0} Running={1} ConfigPort={2} LivePort={3} TargetCount={4} LANRulePort={5}",
                     s.Installed,s.Running,s.Config.Port,s.LivePort,s.Addresses.Length,s.LanPort);
                 Console.WriteLine("Status: "+s.Problem+" "+s.ConfigError+" "+s.Config.Locked+" "+s.RuleError);
@@ -241,6 +344,7 @@ namespace SSHDesk
                 ReadInstalled();
                 Interface();
                 Startup();
+                AdministratorFlow();
                 Validation();
                 Portable();
                 Policy();

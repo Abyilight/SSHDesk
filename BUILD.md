@@ -8,5 +8,7 @@ The build uses the desktop .NET Framework C# compiler included with Windows. Whe
 
 The separate bin\Tests.exe exercises the UI offscreen with simulated services, tests configuration edits and rollback, and reads local service status if available. It never installs or starts sshd, creates Windows users, or changes firewall policy. For an optional integration check, place a disposable OpenSSH test host key at verify\verify_host beside the bin folder. With a supported sshd installation available the test runner calls sshd -t on synthetic configurations. Never use a production host key.
 
+Administrator tests cover account filtering, selection, cancellation, role revocation, name reuse with a different SID, preservation of custom sign-in rules and generation of commands for names with spaces. The local integration check reads the number of eligible administrators. Tests do not attempt real SSH sign-ins.
+
 The release targets .NET Framework 4.7.2 or later and uses AnyCPU without Prefer32Bit. The Windows service and firewall rules live on the destination PC. The program directory can be read-only. Machine-specific values in the tests are synthetic and are not compiled into SSHDesk.exe.
 
