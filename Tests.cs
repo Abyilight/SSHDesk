@@ -367,7 +367,7 @@ namespace SSHDesk
                     var loaded=backend.Read();
                     Assert(loaded.Sid==p.Sid,"machine record");
                     backend.Start(loaded,target,null);
-                    Probe(loaded,second,backend.Fingerprint);
+                    Probe(loaded,second,backend.Fingerprint,first);
                     backend.Stop(loaded);
                     Console.WriteLine("PASS password rotation and second login");
                 }
@@ -380,13 +380,14 @@ namespace SSHDesk
             Assert(!Accounts.Exists(p.Name) && backend.Read()==null,"deleted");
             Console.WriteLine("PASS disposable account deletion");
         }
-        static void Probe(DedicatedProfile p,string password,string host)
+        static void Probe(DedicatedProfile p,string password,string host,string oldPassword=null)
         {
             var info=new System.Diagnostics.ProcessStartInfo(Path.GetFullPath("probe.exe")){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true};
             using(var proc=System.Diagnostics.Process.Start(info))
             {
                 foreach(string line in new[]{p.Name,p.Sid,password,host}) proc.StandardInput.WriteLine(line);
+                if(oldPassword!=null) proc.StandardInput.WriteLine(oldPassword);
                 proc.StandardInput.Close();
                 if (!proc.WaitForExit(90000)) {proc.Kill();throw new Exception("Probe timeout");}
                 Assert(proc.ExitCode==0,"dedicated port end-to-end");
