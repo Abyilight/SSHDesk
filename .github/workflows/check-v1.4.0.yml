@@ -48,7 +48,11 @@ jobs:
           go version
           go build -o ..\probe.exe .\probe
           if ($LASTEXITCODE) {throw 'build probe failed'}
+          go build -trimpath -o ..\workertest.exe .
+          if ($LASTEXITCODE) {throw 'build worker failed'}
           Pop-Location
+          @("enroll","16","temp text 123456") | .\workertest.exe | ForEach-Object { if($_ -like 'HASH *'){'smoke pass'} else {$_} }
+          Write-Host "Smoke exit $LASTEXITCODE"
           .\build.ps1 -Test
       - name: Verify a disposable administrator through local SSH
         run: |

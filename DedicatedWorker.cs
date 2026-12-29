@@ -76,7 +76,11 @@ namespace SSHDesk
             if (!read.Wait(TimeSpan.FromSeconds(seconds))) throw new TimeoutException("The SSH component did not respond in time.");
             var value=read.Result??"";
             if (value.StartsWith("ERROR ",StringComparison.Ordinal)) throw new InvalidOperationException(value.Substring(6));
-            if (!value.StartsWith(prefix,StringComparison.Ordinal)) throw new InvalidOperationException("The dedicated SSH component stopped or returned invalid data.");
+            if (!value.StartsWith(prefix,StringComparison.Ordinal))
+            {
+                string reason=process.WaitForExit(1500)?"Windows exit code 0x"+process.ExitCode.ToString("X8"):"Unexpected response";
+                throw new InvalidOperationException("The dedicated SSH component could not respond. "+reason+".");
+            }
             return value.Substring(prefix.Length);
         }
 
