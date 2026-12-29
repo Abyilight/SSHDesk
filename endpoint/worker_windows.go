@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"golang.org/x/sys/windows"
 	"os"
 	"syscall"
@@ -33,7 +34,7 @@ func restrictedWorker() error {
 		return errors.New("the SSH worker could not drop administrator rights")
 	}
 	var original, limited windows.Token
-	e = windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &original)
+	e = windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|windows.TOKEN_ADJUST_DEFAULT|windows.TOKEN_ASSIGN_PRIMARY, &original)
 	if e != nil {
 		return e
 	}
@@ -43,7 +44,7 @@ func restrictedWorker() error {
 	const disableMaxPrivilege = 1
 	ok, _, e := create.Call(uintptr(original), disableMaxPrivilege, 1, uintptr(unsafe.Pointer(&deny)), 0, 0, 0, 0, uintptr(unsafe.Pointer(&limited)))
 	if ok == 0 {
-		return e
+		return fmt.Errorf("restrict privileges: %w", e)
 	}
 	defer limited.Close()
 	medium, e := windows.CreateWellKnownSid(windows.WinMediumLabelSid)
@@ -52,7 +53,7 @@ func restrictedWorker() error {
 	}
 	lab := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: medium, Attributes: windows.SE_GROUP_INTEGRITY}}
 	if e = windows.SetTokenInformation(limited, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&lab)), lab.Size()); e != nil {
-		return e
+		return fmt.Errorf("set integrity: %w", e)
 	}
 	exe, e := os.Executable()
 	if e != nil {
@@ -62,7 +63,7 @@ func restrictedWorker() error {
 		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
 		Sys:   &syscall.SysProcAttr{Token: syscall.Token(limited), HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}})
 	if e != nil {
-		return e
+		return fmt.Errorf("launch restricted process: %w", e)
 	}
 	result, e := proc.Wait()
 	if e != nil {
