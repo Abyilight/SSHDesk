@@ -45,6 +45,7 @@ jobs:
         run: |
           $env:GOTOOLCHAIN='auto'
           Push-Location endpoint
+          (Get-Process -Id $PID).SessionId
           go version
           go build -o ..\probe.exe .\probe
           if ($LASTEXITCODE) {throw 'build probe failed'}
@@ -53,6 +54,7 @@ jobs:
           Pop-Location
           @("enroll","16","temp text 123456") | .\workertest.exe | ForEach-Object { if($_ -like 'HASH *'){'smoke pass'} else {$_} }
           Write-Host "Smoke exit $LASTEXITCODE"
+          if ($LASTEXITCODE) {throw 'Restricted process launch failed'}
           .\build.ps1 -Test
       - name: Verify a disposable administrator through local SSH
         run: |

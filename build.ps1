@@ -27,14 +27,15 @@ try {
     Push-Location -LiteralPath 'endpoint'
     try {
         $env:CGO_ENABLED='0'
+        $mod=if (Test-Path -LiteralPath 'vendor/modules.txt') { '-mod=vendor' } else { '-mod=readonly' }
         if ($Test) {
-            & $go test -mod=readonly -count=1 -timeout=60s ./...
+            & $go test $mod -count=1 -timeout=60s ./...
             if ($LASTEXITCODE -ne 0) { throw 'SSH endpoint tests failed.' }
         }
         foreach ($platform in 'amd64','386','arm64') {
             $env:GOARCH=$platform
             $worker=Join-Path $Destination "SSHDeskEndpoint-$platform.exe"
-            & $go build -mod=readonly -buildvcs=false -trimpath -ldflags '-s -w' -o $worker .
+            & $go build $mod -buildvcs=false -trimpath -ldflags '-s -w' -o $worker .
             if ($LASTEXITCODE -ne 0) { throw "Endpoint build failed for $platform" }
             $dest=[IO.File]::Create("$worker.gz")
             try {

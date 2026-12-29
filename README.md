@@ -1,12 +1,40 @@
-# SSH Desk 1.3 for Windows
+# SSH Desk 1.4 for Windows
 
-**[Download SSHDesk.exe](https://github.com/Abyilight/SSHDesk/releases/download/v1.3.0/SSHDesk.exe)** · [Portable ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.3.0/SSHDesk-English-Portable.zip) · [SHA-256](SHA256SUMS.txt) · [Offline source ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.3.0/SSHDesk-source.zip) · [Build instructions](BUILD.md)
+**[Download SSHDesk.exe](https://github.com/Abyilight/SSHDesk/releases/download/v1.4.0/SSHDesk.exe)** · [Portable ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.4.0/SSHDesk-English-Portable.zip) · [SHA-256](SHA256SUMS.txt) · [Offline source ZIP](https://github.com/Abyilight/SSHDesk/releases/download/v1.4.0/SSHDesk-source.zip) · [Build instructions](BUILD.md)
 
-![SSH Desk with a sample local administrator and the SSH session check](administrator.png)
+![SSH Desk with a dedicated SSH administrator button](home.png)
 
 Carry SSHDesk.exe on a USB drive or copy it into any local folder. The app reads the name, network addresses and OpenSSH configuration of the PC where you open it. Each PC keeps its own accounts, host keys, ports and firewall rules.
 
-## Quick start
+## Create an administrator with a separate SSH password
+
+Use **SSH admin** when you want remote administrator access without changing your normal Windows sign-in. This works even when your existing Windows account has a blank password. Each PC supports one dedicated local account. The dedicated password works only at the SSH Desk port.
+
+1. Run **SSHDesk.exe** on the destination PC. Approve the Windows administrator prompt. This build is unsigned. If necessary, install and start Windows OpenSSH first.
+2. Choose **SSH admin** below the service status. Enter an unused lowercase username and a port different from Windows OpenSSH. The default dedicated port is 2222 when available.
+3. Choose the private IPv4 address reachable from the other computer on the same subnet, or **This PC only** for a local test. Use a unique SSH password with 12 to 127 characters and confirm it.
+4. Click **Create and start**. Review the PC name, administrator privileges, address and port. Starting or stopping dedicated access restarts Windows OpenSSH and can interrupt other SSH sessions.
+5. Keep the SSH admin panel open. When the local administrator check succeeds, use **Copy command**. On the other computer, paste that command into a terminal. Compare the displayed SHA-256 host fingerprint with the one in SSH Desk before accepting the host. Enter your dedicated SSH password at the prompt.
+
+![Create a dedicated local administrator in SSH Desk](dedicated.png)
+
+A typical command for the example PC is `ssh -p 2222 sshops@192.168.1.27`. Use your own command. No SSH client helper or key file is required. A different port has its own host key.
+
+![Dedicated connection command and host fingerprint](dedicated-active.png)
+
+**Disable access** stops the dedicated listener, disables the account and restores the OpenSSH configuration. Closing this panel also asks to disable access. You can minimize it while connected. Reopen **SSH admin** to enable the account again, change its password while disabled, or delete the account. Deletion does not erase profile files. If the dedicated password is lost, delete and recreate the dedicated account. A new account has a different Windows identity.
+
+### What the restrictions cover
+
+- Only create this account on PCs you administer. An authenticated SSH session has local administrator privileges. An administrator can change machine settings, including login restrictions. This feature controls initial sign-in and cannot contain a malicious administrator.
+- Windows receives a separate random account password that the app discards. The SSH password cannot be reused as a Windows, SMB or WinRM password. The new account has explicit denials for desktop, Remote Desktop, batch and service logon. Windows network logon remains available for OpenSSH. No global blank-password policy, other passwords or existing group memberships are changed.
+- The dedicated listener binds to one address. LAN mode requests a temporary Windows Firewall rule for the private profile and local subnet. The listener also restricts source addresses to the selected subnet, with a maximum range of /16. No public address, router change or internet forwarding is configured. The separate native OpenSSH service keeps its own access and firewall rules.
+- The listener accepts password authentication for the dedicated name only. It uses a salted Argon2id verifier, limits sign-in attempts and passes SSH session channels to Windows OpenSSH on IPv4 loopback. The local connection pins the native Ed25519 host key and uses a temporary key instead of the shared administrators key file. TCP, agent and X11 forwarding requests are rejected. Before listening, SSH Desk checks the Windows SID and effective administrator role in a local SSH session.
+- Use the stock Windows SSH configuration. Custom authentication, access rules, includes, a single-user restriction, or an unavailable IPv4 loopback listener can prevent activation. SSH Desk will not replace these policies to force access. Check Windows OpenSSH logs if its sign-in or PowerShell session check fails.
+- The first use writes a restricted SSH component and a machine-protected account record under `%ProgramFiles%\SSH Desk`. The record holds the SID, username, port, verifier and endpoint host key. The network worker runs with reduced privileges. No password is saved in plaintext. The account is visible in Windows and no extra startup service is installed.
+- After an unexpected shutdown, reopen **SSH admin** and select **Disable and clean up** if shown. Check the Windows account, firewall and SSH configuration if cleanup reports an error. Delete the dedicated account before removing the application.
+
+## Standard Windows OpenSSH
 
 1. Copy SSHDesk.exe to the Windows PC that will receive SSH connections. If you have the ZIP, extract it first. Double-click the app and approve the Windows administrator prompt. This build is unsigned.
 2. Check the computer name at the top. SSH Desk starts an installed, stopped service on launch and leaves a running service alone. A disabled service requires confirmation to switch it to Manual.
@@ -21,9 +49,11 @@ Example command for a PC on a private network
 
 Your command will reflect your own PC. Addresses 127.0.0.1 and ::1 work only on the same computer. Apply any pending changes before copying the command.
 
-**Closing the window leaves SSH running.** Click **Stop service** to stop accepting connections. Opening SSH Desk again starts the service. Existing Windows startup settings remain in effect.
+**The standard Windows SSH service stays on after you close the window.** Click **Stop service** to stop accepting connections. Opening SSH Desk again starts the service. Existing Windows startup settings remain in effect.
 
-## Administrator sign-in
+## Sign in as an existing administrator
+
+![Select an existing administrator](administrator.png)
 
 1. On the PC receiving SSH connections, select **Administrator**. The list shows supported local accounts that Windows reports as direct members of the built-in Administrators group. SSH Desk skips disabled, locked and password-expired accounts. Select **Refresh** after changing Windows accounts.
 2. Choose the account and port. **Allow only this account** is optional and blocks other SSH users, including those using keys. Check the firewall and sign-in rules before applying. Anyone who signs in with administrator rights can make system-wide changes.
@@ -66,7 +96,7 @@ If OpenSSH is already installed, SSH Desk can start it without downloading anyth
 - **New account** creates a standard Windows local account that can also sign in to the computer. Use a unique password of 12 to 127 characters meeting the PC's password policy.
 - **Existing account** uses the existing Windows password. A Windows Hello PIN will not work for SSH. **Change password** requires the current password and also changes Windows sign-in for this account.
 - Enter the local username without a domain prefix or email suffix. SSH Desk accepts 1 to 20 letters, numbers, spaces, underscores, dots and hyphens. Start with a letter, number or underscore. Avoid trailing spaces and dots.
-- The executable carries no usernames, passwords or private keys from the development PC. SSH Desk remembers the username in the current user's registry under HKCU\Software\SSHDesk\Devices, separately for each computer name. Passwords go to Windows and are never saved by SSH Desk or included in copied commands.
+- The executable carries no usernames, passwords or private keys from the development PC. SSH Desk remembers the username in the current user's registry under HKCU\Software\SSHDesk\Devices, separately for each computer name. For standard accounts, passwords go to Windows. Copied commands never include a password.
 - **Allow only this account** restricts SSH access, including key-based sign-ins, to the selected user. When unchecked, the username is used for the connection command and existing access policies apply. Clearing the option removes the restriction created by SSH Desk. Existing custom restrictions remain in effect.
 
 ## Network access and recovery

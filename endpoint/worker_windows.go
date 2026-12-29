@@ -47,13 +47,22 @@ func restrictedWorker() error {
 		return fmt.Errorf("restrict privileges: %w", e)
 	}
 	defer limited.Close()
-	medium, e := windows.CreateWellKnownSid(windows.WinMediumLabelSid)
-	if e != nil {
+	// Service desktops can require their original mandatory integrity level
+	// to initialize a process. Every session still loses all administrator
+	// group access and privileges. Lower integrity on interactive desktops.
+	var session uint32
+	if e = windows.ProcessIdToSessionId(uint32(os.Getpid()), &session); e != nil {
 		return e
 	}
-	lab := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: medium, Attributes: windows.SE_GROUP_INTEGRITY}}
-	if e = windows.SetTokenInformation(limited, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&lab)), lab.Size()); e != nil {
-		return fmt.Errorf("set integrity: %w", e)
+	if session != 0 {
+		medium, e := windows.CreateWellKnownSid(windows.WinMediumLabelSid)
+		if e != nil {
+			return e
+		}
+		lab := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: medium, Attributes: windows.SE_GROUP_INTEGRITY}}
+		if e = windows.SetTokenInformation(limited, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&lab)), lab.Size()); e != nil {
+			return fmt.Errorf("set integrity: %w", e)
+		}
 	}
 	exe, e := os.Executable()
 	if e != nil {
