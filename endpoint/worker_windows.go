@@ -34,7 +34,7 @@ func restrictedWorker() error {
 		return errors.New("the SSH worker could not drop administrator rights")
 	}
 	var original, limited windows.Token
-	e = windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|windows.TOKEN_ADJUST_DEFAULT|windows.TOKEN_ASSIGN_PRIMARY, &original)
+	e = windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY|windows.TOKEN_ASSIGN_PRIMARY, &original)
 	if e != nil {
 		return e
 	}
@@ -47,23 +47,6 @@ func restrictedWorker() error {
 		return fmt.Errorf("restrict privileges: %w", e)
 	}
 	defer limited.Close()
-	// Service desktops can require their original mandatory integrity level
-	// to initialize a process. Every session still loses all administrator
-	// group access and privileges. Lower integrity on interactive desktops.
-	var session uint32
-	if e = windows.ProcessIdToSessionId(uint32(os.Getpid()), &session); e != nil {
-		return e
-	}
-	if session != 0 {
-		medium, e := windows.CreateWellKnownSid(windows.WinMediumLabelSid)
-		if e != nil {
-			return e
-		}
-		lab := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: medium, Attributes: windows.SE_GROUP_INTEGRITY}}
-		if e = windows.SetTokenInformation(limited, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&lab)), lab.Size()); e != nil {
-			return fmt.Errorf("set integrity: %w", e)
-		}
-	}
 	exe, e := os.Executable()
 	if e != nil {
 		return e
