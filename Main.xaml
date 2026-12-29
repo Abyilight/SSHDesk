@@ -239,6 +239,16 @@
                     </StackPanel>
                 </Grid>
             </Border>
+            <Border CornerRadius="11" Background="#EAF1FF" BorderBrush="#D2E1FC" BorderThickness="1" Padding="16,12" Margin="0,14,0,0">
+                <DockPanel>
+                    <Button x:Name="Dedicated" Content="SSH admin" DockPanel.Dock="Right" Foreground="#184FB6" Background="White" BorderBrush="#BCD2F6"
+                            Padding="17,9" VerticalAlignment="Center" Margin="15,0,0,0" AutomationProperties.Name="Create or manage SSH administrator"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Dedicated SSH administrator" Foreground="#183967" FontWeight="SemiBold"/>
+                        <TextBlock Text="Use a separate SSH password and keep your Windows sign-in unchanged." Style="{StaticResource Detail}" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
             <Border x:Name="Notice" Visibility="Collapsed" BorderThickness="1" CornerRadius="9" Padding="14,10" Margin="0,13,0,0">
                 <DockPanel>
                     <Button x:Name="Dismiss" DockPanel.Dock="Right" Padding="6" Margin="8,0,-4,0" VerticalAlignment="Center" ToolTip="Dismiss" AutomationProperties.Name="Dismiss notice">

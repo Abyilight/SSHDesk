@@ -1,0 +1,62 @@
+name: Windows SSH admin integration
+on:
+  push:
+    branches: [validation/v1.4.0]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'Abyilight/SSHDesk'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fetch the exact public test revision
+        run: |
+          git init -q
+          git fetch --no-tags --depth=1 https://github.com/Abyilight/SSHDesk.git "$env:GITHUB_SHA"
+          if ($LASTEXITCODE) {throw 'fetch failed'}
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE) {throw 'checkout failed'}
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Disposable hosted runners only'}
+      - name: Prepare loopback-only Windows OpenSSH
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Hosted VM only'}
+          $ErrorActionPreference='Stop'
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+              Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+          }
+          Stop-Service sshd -ErrorAction Stop
+          Set-Service -Name sshd -StartupType Manual
+          $d=Join-Path $env:ProgramData 'ssh'
+          New-Item -ItemType Directory -Path $d -Force | Out-Null
+          $root=Join-Path $env:windir 'System32\OpenSSH'
+          & "$root\ssh-keygen.exe" -A
+          if ($LASTEXITCODE) {throw 'host key generation failed'}
+          @('Port 24191','ListenAddress 127.0.0.1','Subsystem sftp sftp-server.exe','Match Group administrators','    AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys') | Set-Content -LiteralPath "$d\sshd_config" -Encoding ascii
+          & "$root\sshd.exe" -t
+          if ($LASTEXITCODE) {throw 'base configuration failed'}
+          Start-Service sshd
+          Get-Acl $d,"$d\ssh_host_ed25519_key.pub" | Format-List Owner,AccessToString
+          & "$root\ssh.exe" -V
+      - name: Build and run the offscreen suite
+        run: |
+          $env:GOTOOLCHAIN='auto'
+          Push-Location endpoint
+          go version
+          go build -o ..\probe.exe .\probe
+          if ($LASTEXITCODE) {throw 'build probe failed'}
+          Pop-Location
+          .\build.ps1 -Test
+      - name: Verify a disposable administrator through local SSH
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {throw 'Hosted VM only'}
+          try {
+              .\bin\Tests.exe $PWD\bin hosted-only
+              if ($LASTEXITCODE) {throw 'Integration check failed'}
+          } finally {
+              Get-WinEvent -LogName OpenSSH/Operational -MaxEvents 15 -ErrorAction SilentlyContinue | Select-Object Message | Format-List
+              Stop-Service sshd -ErrorAction SilentlyContinue
+          }

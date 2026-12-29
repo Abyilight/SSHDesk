@@ -335,16 +335,76 @@ namespace SSHDesk
             }
             catch (Exception ex) { Console.WriteLine("Optional Windows integration skipped: "+ex); }
         }
+        
+        static void HostedOnly()
+        {
+            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
+                Environment.GetEnvironmentVariable("GITHUB_REPOSITORY")!="Abyilight/SSHDesk" ||
+                Environment.GetEnvironmentVariable("GITHUB_REF")!="refs/heads/validation/v1.4.0")
+                throw new Exception("Disposable CI VM only");
+            var target=new BindAddress{Address="127.0.0.1",Prefix=32};
+            var backend=new DedicatedAccess();
+            var p=new DedicatedProfile{Name="sshqa"+Guid.NewGuid().ToString("N").Substring(0,8),Port=24192};
+            var first=Convert.ToBase64String(DedicatedProfile.Random(32));
+            var second=Convert.ToBase64String(DedicatedProfile.Random(32));
+            string original=new ConfigFile(Tools.ConfigPath).Read();
+            Assert(backend.Read()==null && Listeners.Read().All(l=>l.Address.ToString()=="127.0.0.1" && l.Port==24191),"isolated VM");
+            using(var pass=Protected(first))
+            using(var changed=Protected(second))
+            {
+                try
+                {
+                    Console.WriteLine("Starting dedicated SSH");
+                    backend.Start(p,target,pass);
+                    backend.Check(p);
+                    Console.WriteLine("PASS verified dedicated account, deny rights and administrator role");
+                    Probe(p,first,backend.Fingerprint);
+                    backend.Stop(p);
+                    Assert(!backend.Active && (Accounts.InspectDedicated(p)&2)==2,"dedicated user disabled");
+                    Assert(new ConfigFile(Tools.ConfigPath).Read()==original && !File.Exists(p.KeyPath),"temporary SSH changes removed");
+                    Console.WriteLine("PASS port closed, account disabled and config restored");
+                    backend.ChangePassword(p,pass,changed);
+                    var loaded=backend.Read();
+                    Assert(loaded.Sid==p.Sid,"machine record");
+                    backend.Start(loaded,target,null);
+                    Probe(loaded,second,backend.Fingerprint);
+                    backend.Stop(loaded);
+                    Console.WriteLine("PASS password rotation and second login");
+                }
+                finally
+                {
+                    var current=backend.Read();
+                    if (current!=null && current.Id==p.Id) backend.Delete(current);
+                }
+            }
+            Assert(!Accounts.Exists(p.Name) && backend.Read()==null,"deleted");
+            Console.WriteLine("PASS disposable account deletion");
+        }
+        static void Probe(DedicatedProfile p,string password,string host)
+        {
+            var info=new System.Diagnostics.ProcessStartInfo(Path.GetFullPath("probe.exe")){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true};
+            using(var proc=System.Diagnostics.Process.Start(info))
+            {
+                foreach(string line in new[]{p.Name,p.Sid,password,host}) proc.StandardInput.WriteLine(line);
+                proc.StandardInput.Close();
+                if (!proc.WaitForExit(45000)) {proc.Kill();throw new Exception("Probe timeout");}
+                Assert(proc.ExitCode==0,"dedicated port end-to-end");
+            }
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
             try
             {
                 folder=args[0];
+                if (args.Length==2 && args[1]=="hosted-only") {HostedOnly();return 0;}
                 ReadInstalled();
                 Interface();
                 Startup();
                 AdministratorFlow();
+                DedicatedTests();
                 Validation();
                 Portable();
                 Policy();

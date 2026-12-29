@@ -97,6 +97,8 @@ namespace SSHDesk
             try
             {
                 User23 info = (User23)Marshal.PtrToStructure(buffer, typeof(User23));
+                if ((Marshal.PtrToStringUni(info.Comment)??"").StartsWith(ManagedPrefix,StringComparison.Ordinal))
+                    throw new InvalidOperationException("Use SSH admin to manage this dedicated account.");
                 if ((info.Flags & 0x12) != 0) throw new InvalidOperationException("This account is disabled or locked. Choose a different local account.");
                 return true;
             }
